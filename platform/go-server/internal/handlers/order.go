@@ -208,15 +208,7 @@ func (h *OrderHandler) Create(c *gin.Context) {
 		}
 	}
 
-	orderNumber := req.OrderNumber
-	if orderNumber == "" {
-		var err error
-		orderNumber, err = h.orderNumSvc.Generate()
-		if err != nil {
-			c.JSON(500, gin.H{"error": err.Error()})
-			return
-		}
-	}
+	orderNumber := strings.TrimSpace(req.OrderNumber)
 
 	order := &models.Order{
 		CorpID:            middleware.GetCorpID(c),
@@ -318,12 +310,28 @@ func (h *OrderHandler) Create(c *gin.Context) {
 			}
 		}
 	}
-	id, err := h.repo.Create(order, items, middleware.GetUserID(c))
-	if err != nil {
-		c.JSON(500, gin.H{"error": err.Error()})
-		return
+	// A duplicate is detected before the repository starts inserting order items.
+	// Only automatic numbers may be retried. A manual number must be corrected by the user.
+	for attempt := 0; attempt < 5; attempt++ {
+		if orderNumber == "" {
+			number, err := h.orderNumSvc.Generate(order.CorpID)
+			if err != nil {
+				orderMutationError(c, err)
+				return
+			}
+			order.OrderNumber = number
+		}
+		id, err := h.repo.Create(order, items, middleware.GetUserID(c))
+		if err == nil {
+			c.JSON(200, gin.H{"id": id})
+			return
+		}
+		if orderNumber != "" || !errors.Is(err, repository.ErrDuplicateOrderNumber) {
+			orderMutationError(c, err)
+			return
+		}
 	}
-	c.JSON(200, gin.H{"id": id})
+	c.JSON(409, gin.H{"error": "订单自动编号繁忙，请重新保存"})
 }
 
 type UpdateOrderRequest struct {
@@ -490,6 +498,14 @@ func (h *OrderHandler) Delete(c *gin.Context) {
 }
 
 func orderMutationError(c *gin.Context, err error) {
+	if errors.Is(err, repository.ErrDuplicateOrderNumber) {
+		c.JSON(409, gin.H{"error": err.Error()})
+		return
+	}
+	if errors.Is(err, repository.ErrEmptyOrderNumber) {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) || errors.Is(err, repository.ErrOrderScope) {
 		c.JSON(404, gin.H{"error": "订单、零件或工序不存在"})
 		return

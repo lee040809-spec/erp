@@ -43,19 +43,23 @@ func TestOrderIntegrityTemporaryTables(t *testing.T) {
 		}
 	}
 	// Read existing reference consistency before shadowing tables.
-	for _, q := range []string{
-		"SELECT COUNT(*) FROM order_items i LEFT JOIN orders o ON o.id=i.order_id WHERE o.id IS NULL OR i.corp_id<>o.corp_id",
-		"SELECT COUNT(*) FROM order_processes p LEFT JOIN order_items i ON i.id=p.order_item_id WHERE i.id IS NULL OR p.corp_id<>i.corp_id",
-		"SELECT COUNT(*) FROM production_completions p LEFT JOIN order_items i ON i.id=p.order_item_id LEFT JOIN orders o ON o.id=p.order_id WHERE i.id IS NULL OR o.id IS NULL OR p.corp_id<>i.corp_id OR p.order_id<>i.order_id OR p.corp_id<>o.corp_id",
-		"SELECT COUNT(*) FROM cost_entries c LEFT JOIN orders o ON o.id=c.order_id LEFT JOIN order_items i ON i.id=c.order_item_id WHERE (c.order_id IS NOT NULL AND (o.id IS NULL OR c.corp_id<>o.corp_id)) OR (c.order_item_id IS NOT NULL AND (i.id IS NULL OR c.corp_id<>i.corp_id)) OR (c.order_id IS NOT NULL AND c.order_item_id IS NOT NULL AND c.order_id<>i.order_id)",
-	} {
-		var n int64
-		check(db.Raw(q).Scan(&n).Error)
-		t.Logf("existing reference inconsistencies: %d", n)
-		if n != 0 {
-			t.Fatal("existing data needs reconciliation")
+	t.Run("existing_reference_integrity", func(t *testing.T) {
+		for _, q := range []string{
+			"SELECT COUNT(*) FROM order_items i LEFT JOIN orders o ON o.id=i.order_id WHERE o.id IS NULL OR i.corp_id<>o.corp_id",
+			"SELECT COUNT(*) FROM order_processes p LEFT JOIN order_items i ON i.id=p.order_item_id WHERE i.id IS NULL OR p.corp_id<>i.corp_id",
+			"SELECT COUNT(*) FROM production_completions p LEFT JOIN order_items i ON i.id=p.order_item_id LEFT JOIN orders o ON o.id=p.order_id WHERE i.id IS NULL OR o.id IS NULL OR p.corp_id<>i.corp_id OR p.order_id<>i.order_id OR p.corp_id<>o.corp_id",
+			"SELECT COUNT(*) FROM cost_entries c LEFT JOIN orders o ON o.id=c.order_id LEFT JOIN order_items i ON i.id=c.order_item_id WHERE (c.order_id IS NOT NULL AND (o.id IS NULL OR c.corp_id<>o.corp_id)) OR (c.order_item_id IS NOT NULL AND (i.id IS NULL OR c.corp_id<>i.corp_id)) OR (c.order_id IS NOT NULL AND c.order_item_id IS NOT NULL AND c.order_id<>i.order_id)",
+		} {
+			var n int64
+			if err := db.Raw(q).Scan(&n).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("existing reference inconsistencies: %d", n)
+			if n != 0 {
+				t.Fatal("existing data needs reconciliation")
+			}
 		}
-	}
+	})
 	for _, name := range []string{"orders", "order_items", "order_processes", "process_time_events", "production_completions", "cost_entries", "production_plans", "order_business_records", "business_entry_policies", "part_drawings", "drawing_events"} {
 		var table, ddl string
 		check(pool.QueryRow("SHOW CREATE TABLE `"+name+"`").Scan(&table, &ddl))
@@ -74,6 +78,14 @@ func TestOrderIntegrityTemporaryTables(t *testing.T) {
 		check(db.Exec(ddl).Error)
 	}
 	workflowtest.Tables(t, db, "order_processes", "production_completions", "order_business_records", "cost_entries")
+	index, err := db.Raw("SHOW INDEX FROM orders WHERE Key_name='uq_orders_corp_number'").Rows()
+	check(err)
+	hasUniqueNumber := index.Next()
+	check(index.Err())
+	check(index.Close())
+	if !hasUniqueNumber {
+		check(db.Exec("ALTER TABLE orders ADD CONSTRAINT uq_orders_corp_number UNIQUE (corp_id, order_number)").Error)
+	}
 	repo := NewOrderRepository(db)
 	fee := 100.0
 	order := models.Order{CorpID: 0, OrderNumber: "TEMP-A"}
@@ -94,6 +106,41 @@ func TestOrderIntegrityTemporaryTables(t *testing.T) {
 	if err := repo.Delete(other.ID, 0); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatal("cross-company delete accepted")
 	}
+	t.Run("order_number_uniqueness", func(t *testing.T) {
+		duplicate := models.Order{CorpID: 0, OrderNumber: " TEMP-A "}
+		if _, err := repo.Create(&duplicate, nil); !errors.Is(err, ErrDuplicateOrderNumber) {
+			t.Fatalf("duplicate manual order number: %v", err)
+		}
+		if err := repo.Update(&order, nil); err != nil {
+			t.Fatalf("keeping the same order number: %v", err)
+		}
+		if _, err := repo.Create(&models.Order{CorpID: 0, OrderNumber: "TEMP-NUMBER-CHECK"}, nil); err != nil {
+			t.Fatal(err)
+		}
+		edit := order
+		edit.OrderNumber = " TEMP-NUMBER-CHECK "
+		if err := repo.Update(&edit, nil); !errors.Is(err, ErrDuplicateOrderNumber) {
+			t.Fatalf("editing to a number used in the same company: %v", err)
+		}
+		otherCompany := other
+		otherCompany.OrderNumber = "TEMP-A"
+		if err := repo.Update(&otherCompany, nil); err != nil {
+			t.Fatalf("same order number across different companies: %v", err)
+		}
+		if err := orderNumberWriteError(db.Create(&models.Order{CorpID: 0, OrderNumber: "TEMP-A"}).Error); !errors.Is(err, ErrDuplicateOrderNumber) {
+			t.Fatalf("database must reject and map a duplicate insert: %v", err)
+		}
+		var created models.Order
+		if err := db.Where("corp_id=? AND order_number=?", 0, "TEMP-NUMBER-CHECK").Take(&created).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.Delete(created.ID, 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := repo.Update(&other, nil); err != nil {
+			t.Fatal(err)
+		}
+	})
 	item := items[0]
 	item.MaterialCost = new(float64)
 	item.SupplyMode = "customer_supplied"

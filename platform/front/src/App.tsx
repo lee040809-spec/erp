@@ -612,8 +612,10 @@ export default function App() {
             alert(error instanceof Error ? error.message : '删除失败');
         }
     };
+    const orderSaveInFlight = useRef(false);
     const handleCreateOrder = async (e: React.FormEvent, onSaved?: () => void) => {
         e.preventDefault();
+        if (orderSaveInFlight.current) return;
         setFormErrors({});
         // Validate order-level dates or item-level dates
         const errors: FormErrors = {};
@@ -647,6 +649,7 @@ export default function App() {
             setFormErrors(errors);
             return;
         }
+        orderSaveInFlight.current = true;
         setIsSaving(true);
         try {
             const method = newOrder.id ? "PATCH" : "POST";
@@ -665,7 +668,8 @@ export default function App() {
                 body: JSON.stringify(orderToSave)
             });
             if (!response.ok) {
-                throw new Error(await response.text());
+                const failure = await response.json().catch(() => null);
+                throw new Error(failure?.error || '请检查订单信息后重试');
             }
             onSaved?.();
             setShowOrderModal(false);
@@ -687,6 +691,7 @@ export default function App() {
             setShowErrorModal(true);
         }
         finally {
+            orderSaveInFlight.current = false;
             setIsSaving(false);
         }
     };

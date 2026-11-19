@@ -46,7 +46,14 @@ const now = Date.parse('2026-10-07T02:00:00Z');
 const longProcess = { ...process, status: 'processing' as const, planned_start_at: '2026-10-08', planned_end_at: '2026-11-06', actual_start_at: null, actual_end_at: null };
 const nextProcess = { ...longProcess, id: 2, name: '表面处理', status: 'pending' as const, planned_start_at: '2026-10-16', planned_end_at: '2026-11-10' };
 const longRows = [longProcess, nextProcess].map(p => ({ itemId: 3, partName: '长工序', dueDate: '2026-03-31', process: p }));
-const longHtml = renderToStaticMarkup(<ProcessGanttChart rows={longRows} />);
+const realNow = Date.now;
+let longHtml: string;
+try {
+  Date.now = () => now;
+  longHtml = renderToStaticMarkup(<ProcessGanttChart rows={longRows} />);
+} finally {
+  Date.now = realNow;
+}
 assert.match(longHtml, /续至 2026-11-06 ›/);
 assert.match(longHtml, /续至 2026-11-10 ›/);
 assert.match(longHtml, /2026-10-08 → 2026-11-06/);

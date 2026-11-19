@@ -5,6 +5,7 @@ import (
 	"machining-erp/internal/accounting"
 	"machining-erp/internal/drawings"
 	"machining-erp/internal/productionflow"
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -27,6 +28,10 @@ func (r *OrderRepository) Create(order *models.Order, items []models.OrderItem, 
 		actor = actors[0]
 	}
 	err := r.db.Transaction(func(tx *gorm.DB) error {
+		order.OrderNumber = strings.TrimSpace(order.OrderNumber)
+		if err := checkOrderNumber(tx, order.CorpID, 0, order.OrderNumber); err != nil {
+			return err
+		}
 		// 计算每个订单项的状态
 		for i := range items {
 			items[i].ScrapQuantity = 0
@@ -51,7 +56,7 @@ func (r *OrderRepository) Create(order *models.Order, items []models.OrderItem, 
 
 		// 插入订单
 		if err := tx.Create(order).Error; err != nil {
-			return err
+			return orderNumberWriteError(err)
 		}
 
 		// 插入订单项
@@ -279,6 +284,12 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND corp_id=?", order.ID, order.CorpID).Take(&existing).Error; err != nil {
 			return err
 		}
+		order.OrderNumber = strings.TrimSpace(order.OrderNumber)
+		if order.OrderNumber != existing.OrderNumber {
+			if err := checkOrderNumber(tx, order.CorpID, order.ID, order.OrderNumber); err != nil {
+				return err
+			}
+		}
 		var oldItems []models.OrderItem
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("order_id=? AND corp_id=?", order.ID, order.CorpID).Order("id").Find(&oldItems).Error; err != nil {
 			return err
@@ -300,7 +311,7 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 			"due_date":            order.DueDate,
 			"notes":               order.Notes,
 		}).Error; err != nil {
-			return err
+			return orderNumberWriteError(err)
 		}
 
 		if items != nil {

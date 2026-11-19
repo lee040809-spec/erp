@@ -17,13 +17,13 @@ func NewOrderNumberService(db *gorm.DB) *OrderNumberService {
 }
 
 // Generate 生成订单号，格式: YHS-YYYYMMDD-XXX
-func (s *OrderNumberService) Generate() (string, error) {
+func (s *OrderNumberService) Generate(corpID int64) (string, error) {
 	today := time.Now().Format("20060102")
 	prefix := fmt.Sprintf("YHS-%s-", today)
 
 	var orderNumbers []string
 	err := s.db.Model(&models.Order{}).
-		Where("order_number LIKE ?", prefix+"%").
+		Where("corp_id = ? AND order_number LIKE ?", corpID, prefix+"%").
 		Pluck("order_number", &orderNumbers).Error
 	if err != nil {
 		return "", err
