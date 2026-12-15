@@ -56,6 +56,7 @@ type CostEntry struct {
 func (CostEntry) TableName() string { return "cost_entries" }
 
 type MonthlyFinanceSummary struct {
+	UnpricedItems          int64           `json:"unpriced_items"`
 	PendingPricingCount    int64           `json:"pending_pricing_count"`
 	PendingPricingQuantity string          `json:"pending_pricing_quantity"`
 	OrderAmount            string          `json:"order_amount"`

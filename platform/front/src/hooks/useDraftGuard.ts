@@ -10,6 +10,7 @@ export function useDraftGuard(
     dirty.current = false;
   }, [active, session]);
   return {
+    hasChanges: () => dirty.current,
     markChanged: () => {
       dirty.current = true;
     },

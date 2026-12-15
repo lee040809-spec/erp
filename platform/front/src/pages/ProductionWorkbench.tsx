@@ -50,6 +50,7 @@ interface Data {
   };
 }
 interface Props {
+  orderRefresh?: number;
   setShowDrawingModal: (data: string) => void;
   resetAndOpenModal: () => void;
   setActiveTab: (tab: string) => void;
@@ -101,6 +102,11 @@ async function request(url: string, body?: unknown) {
   return value.data;
 }
 
+const extraViews = [
+  ["ready","待交货"], ["surplus","生产余量"], ["review","历史交付待核对"],
+  ["needs_order","外协待下单"], ["dispatch","外协待发出"], ["quality","不合格待处理"],
+  ["settlement","外协待对账"], ["settled","外协已入账"], ["legacy_outsource","旧外协待核实"],
+] as const;
 const views = [
   ["all", "全部任务", "total", Boxes, "blue"],
   ["unassigned", "未分配负责人", "unassigned", UserRound, "slate"],
@@ -174,6 +180,10 @@ export default function ProductionWorkbench(props: Props) {
         `/api/platform/production/workbench?view=${view}&search=${encodeURIComponent(query)}&page=${page}&pageSize=${size}`,
       );
       if (v === version.current) {
+        if (page>1 && !result.items?.length && result.total <= (page-1)*size) {
+          setPage(Math.max(1,Math.ceil(result.total/size)));
+          return;
+        }
         setLoadError("");
         if (failure) {
           setFailure(false);
@@ -205,7 +215,7 @@ export default function ProductionWorkbench(props: Props) {
     return () => {
       version.current++;
     };
-  }, [view, query, page, size]);
+  }, [view, query, page, size, props.orderRefresh]);
   const act = async (action: () => Promise<unknown>, message: string) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -394,7 +404,7 @@ export default function ProductionWorkbench(props: Props) {
                 ? "未完成任务"
                 : view === "week"
                   ? "本周待交"
-                  : views.find((v) => v[0] === view)?.[1]}
+                  : [...views,...extraViews].find((v) => v[0] === view)?.[1]}
               <span className="ml-2 text-xs rounded-full bg-slate-100 text-slate-500 px-2 py-1">
                 {loading ? "查询中" : data.total}
               </span>
@@ -479,6 +489,7 @@ export default function ProductionWorkbench(props: Props) {
             >
               {[
                 ...views.map(([key, label]) => [key, label]),
+                ...extraViews.map(([key,label])=>[key,label+(data.metrics[key] ? " · "+data.metrics[key].items : "")]),
                 ["unfinished", "只看未完成"],
                 ["week", "本周待交"],
               ].map(([key, label]) => (
@@ -506,6 +517,8 @@ export default function ProductionWorkbench(props: Props) {
           >
             工序甘特图
           </button>
+          {extraViews.filter(([key])=>key==="ready"||key==="surplus"||((data.metrics[key]?.items||0)>0 && ["dispatch","quality","settlement","legacy_outsource"].includes(key))).map(([key,label])=>
+            <button key={key} type="button" aria-pressed={key===view} className={`erp-btn text-xs px-2 min-h-7 ${view===key?"erp-primary":""}`} onClick={()=>{setView(key);setPage(1)}}>{label} {data.metrics[key]?.items||0}</button>)}
           {chartMode && (
             <span className="text-xs text-slate-400">
               显示当前筛选本页零件的生产工序，翻页查看其余任务
@@ -526,6 +539,8 @@ export default function ProductionWorkbench(props: Props) {
               dueDate: task.due_date,
               quantity: task.quantity,
               delivery: task.delivery,
+              review: task.delivery_review,
+              nextDue: task.delivery_gap>0 && !task.delivery_review ? task.next_due : undefined,
               batches: task.flow?.batches,
             }))}
             onEditRoute={
@@ -622,7 +637,7 @@ export default function ProductionWorkbench(props: Props) {
                   )
                 }
                 onOpenOrder={() => openOrder(task)}
-                onDetails={() => openWorkflow(task)}
+                onDetails={() => openWorkflow(task,view==="ready"?"delivery":view==="review"?"records": ["outsourced","dispatch","quality","settlement","settled","legacy_outsource","needs_order"].includes(view)?"outsourcing":undefined)}
                 onQuantities={() => openWorkflow(task)}
                 onUnblock={() => {
                   void act(

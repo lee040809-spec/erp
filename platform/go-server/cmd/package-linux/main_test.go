@@ -4,6 +4,8 @@ import (
 	"archive/tar"
 	"bytes"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -53,5 +55,34 @@ func TestDeploymentArchiveContainsNoConfigurationFile(t *testing.T) {
 	}
 	if count != 3 {
 		t.Fatal("deployment templates missing")
+	}
+}
+
+func TestDrawingNginxTemplates(t *testing.T) {
+	standalone, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "nginx", "nginx.conf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := deploymentFiles("28123")
+	for name, config := range map[string]string{"standalone": string(standalone), "linux": files["nginx-erp.conf"]} {
+		t.Run(name, func(t *testing.T) {
+			flat := strings.Join(strings.Fields(config), " ")
+			for _, want := range []string{
+				"client_max_body_size 25m;",
+				"location ^~ /api/ {",
+				`location ~* \.mjs$ { types { } default_type text/javascript; try_files $uri =404; }`,
+			} {
+				if !strings.Contains(flat, want) {
+					t.Errorf("missing drawing rule %q", want)
+				}
+			}
+			hidden := strings.Index(flat, `location ~ /\.`)
+			if hidden < 0 || hidden > strings.Index(flat, `location ~* \.mjs$`) {
+				t.Error("hidden files must be blocked before matching JavaScript modules")
+			}
+		})
+	}
+	if !strings.Contains(files["nginx-erp.conf"], "proxy_pass http://127.0.0.1:28123;") {
+		t.Error("custom backend port not propagated")
 	}
 }

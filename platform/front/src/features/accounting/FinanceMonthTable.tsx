@@ -62,6 +62,7 @@ export default function FinanceMonthTable({
                 <>
                   <td className="p-3 font-semibold">
                     {financeAmount(item.order_amount)}
+                    {!!item.unpriced_items && <p className="text-xs text-amber-700">另有 {item.unpriced_items} 项未定价</p>}
                   </td>
                   <td className="p-3 font-semibold text-blue-700">
                     {financeAmount(item.output_value)}

@@ -1,3 +1,5 @@
+import { validateHeader, saveOrder } from './features/orders/orderSave';
+import { useOrderQuery } from './features/orders/useOrderQuery';
 import {useSavedOrderFilters} from './hooks/useSavedOrderFilters';
 import {useAccountFormBoundary} from './hooks/useAccountFormBoundary';
 import React, { useState, useEffect, useRef, useCallback, Suspense, lazy } from 'react';
@@ -19,7 +21,7 @@ import { useOrders } from './hooks/useOrders';
 import { useDialogEscape } from './hooks/useDialogEscape';
 import { canEditOrderPrices } from './utils/orderAmounts';
 import * as LucideIcons from 'lucide-react';
-import { fetchOrdersApi, fetchCustomersApi, fetchDashboardDataApiNew, fetchInventoryDataApi, fetchRulesApi, deleteOrderApi, createRuleApi, updateRuleApi, deleteRuleApi } from './services/api';
+import { fetchCustomersApi, fetchDashboardDataApiNew, fetchInventoryDataApi, fetchRulesApi, deleteOrderApi, createRuleApi, updateRuleApi, deleteRuleApi } from './services/api';
 // 懒加载页面组件
 const Orders = lazy(() => import('./pages/Orders'));
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -218,7 +220,11 @@ export default function App() {
     const [isSidebarCollapsed, setIsSidebarCollapsed] = useState(false);
     const [currentPage, setCurrentPage] = useState(1);
     const [pageSize, setPageSize] = useState(50);
+    const [orderRefresh, setOrderRefresh] = useState(0);
+    const [duplicateNumber, setDuplicateNumber] = useState("");
+    const [savedNumber, setSavedNumber] = useState("");
     const [orderTotal, setOrderTotal] = useState(0);
+    const {listError, invalidateOrderQuery, fetchOrdersWithFilters} = useOrderQuery(setOrders,setOrderTotal);
     const [overduePage, setOverduePage] = useState(1);
     const [overduePageSize, setOverduePageSize] = useState(50);
     const [overdueFilters, setOverdueFilters] = useSavedOrderFilters('overdue',createEmptyFilters);
@@ -402,7 +408,7 @@ export default function App() {
     };
     const [processNotice, setProcessNotice] = useState<ProcessSaveNotice | null>(null);
     // 使用 useOrders hook
-    const { getOrderMaxDueDate, handleProcessClick, editOrder: editOrderFromHook, resetAndOpenModal: resetAndOpenModalFromHook } = useOrders(orders, setOrders, fetchDashboardData, setProcessNotice);
+    const { getOrderMaxDueDate, handleProcessClick, editOrder: editOrderFromHook, resetAndOpenModal: resetAndOpenModalFromHook } = useOrders(setOrders, fetchDashboardData, setProcessNotice);
     // Dashboard 专用的工序点击处理函数
     const pendingProcesses = useRef(new Set<number>());
     const handleDashboardProcessClick = useCallback(async (orderId: number, itemId: number, processId: number, currentStatus: string, name: string) => {
@@ -431,12 +437,16 @@ export default function App() {
         }
     }, [fetchDashboardData]);
     const editOrder = (order: Order) => {
+        setFormErrors({});
+        setDuplicateNumber("");
         editOrderFromHook(order, setNewOrder, setShowOrderModal);
         // 设置客户搜索框显示当前客户名称
         setCustomerSearch(order.customer_short_name || '');
         setShowCustomerDropdown(false);
     };
     const resetAndOpenModal = () => {
+        setFormErrors({});
+        setDuplicateNumber("");
         resetAndOpenModalFromHook(setNewOrder, setShowOrderModal);
     };
     // 获取客户数据
@@ -485,6 +495,8 @@ export default function App() {
     useEffect(() => {
         if (!isAuthenticated)
             return;
+        invalidateOrderQuery();
+        setSavedNumber("");
         // 先清空当前面板数据，避免显示旧数据
         switch (activeTab) {
             case 'dashboard':
@@ -585,27 +597,24 @@ export default function App() {
         }
     }, [activeTab, isAuthenticated]);
     // Refresh only the visible order list, keeping its filters and pagination.
-    const refreshCurrentOrderList = () => {
-        if (['overdue_orders','production_overdue'].includes(activeTab)) return fetchOrdersWithFilters(overdueFilters,overduePage,overduePageSize,'overdue');
+    const refreshCurrentOrderList = async () => {
+        if (activeTab === "dashboard" || activeTab === "production_dashboard") {
+            setOrderRefresh(v => v + 1);
+            return;
+        }
+        if (['overdue','production_overdue'].includes(activeTab)) return fetchOrdersWithFilters(overdueFilters,overduePage,overduePageSize,'overdue');
         if (['warning_orders','production_warning'].includes(activeTab)) return fetchOrdersWithFilters(warningFilters,warningPage,warningPageSize,'warning');
         if (['imminent_orders','production_imminent'].includes(activeTab)) return fetchOrdersWithFilters(imminentFilters,imminentPage,imminentPageSize,'near_due');
         if (activeTab==='production_delivery') return fetchOrdersWithFilters({...deliveryFilters,status:'delivery_ready'},deliveryPage,deliveryPageSize);
         if (activeTab==='reconciliation') return fetchOrdersWithFilters({...reconciliationFilters,status:'completed'},reconciliationPage,reconciliationPageSize);
         return fetchOrdersWithFilters(appliedOrderFilters,currentPage,pageSize);
     };
-    const orderRequestVersion = useRef(0);
-    // 带筛选条件的订单查询
-    const fetchOrdersWithFilters = async (filters: OrderFilters, page?: number, pageSize?: number, dateType?: string) => {
-        const version = ++orderRequestVersion.current;
-        const result = await fetchOrdersApi(dateType, page, pageSize, filters.status, filters);
-        if (version !== orderRequestVersion.current) return;
-        setOrders(result.data);
-        setOrderTotal(result.total);
-    };
     const deleteOrder = async (orderId: number) => {
         try {
             await deleteOrderApi(orderId);
-            setOrders(orders.filter(o => o.id !== orderId));
+            const page = orders.length === 1 && currentPage > 1 ? currentPage - 1 : currentPage;
+            setCurrentPage(page);
+            await fetchOrdersData(undefined, undefined, page);
         }
         catch (error) {
             console.error('Failed to delete order:', error);
@@ -617,34 +626,7 @@ export default function App() {
         e.preventDefault();
         if (orderSaveInFlight.current) return;
         setFormErrors({});
-        // Validate order-level dates or item-level dates
-        const errors: FormErrors = {};
-        const hasOrderDate = newOrder.start_date || (newOrder.items && newOrder.items.some(item => item.start_date));
-        const hasDueDate = newOrder.due_date || (newOrder.items && newOrder.items.some(item => item.due_date));
-        if (!newOrder.customer_id) {
-            errors.customer = "请选择客户";
-        }
-        if (!hasOrderDate) {
-            errors.orderDate = "订单日期不能为空";
-        }
-        if (!hasDueDate) {
-            errors.deliveryDate = "订单交期不能为空";
-        }
-        if (!newOrder.items || newOrder.items.length === 0) {
-            errors.items = "请添加至少一个零件";
-        }
-        // 验证每个零件的工序流程中必须有送货工序
-        if (newOrder.items && newOrder.items.length > 0) {
-            const itemsWithoutDelivery = newOrder.items.filter(item => {
-                const processes = item.processes || [];
-                const deliveryCount = processes.filter(p => p.name === '送货').length;
-                return deliveryCount !== 1;
-            });
-            if (itemsWithoutDelivery.length > 0) {
-                setValidationAlert(`有 ${itemsWithoutDelivery.length} 个零件缺少送货工序或送货工序重复，请检查工序流程`);
-                return;
-            }
-        }
+        const errors = validateHeader(newOrder);
         if (Object.keys(errors).length > 0) {
             setFormErrors(errors);
             return;
@@ -652,37 +634,16 @@ export default function App() {
         orderSaveInFlight.current = true;
         setIsSaving(true);
         try {
-            const method = newOrder.id ? "PATCH" : "POST";
-            const url = newOrder.id ? `/api/platform/orders/${newOrder.id}` : "/api/platform/orders";
-            const orderToSave = { ...newOrder };
-            // Sync dates if missing at order level
-            if (!orderToSave.start_date && orderToSave.items?.[0]?.start_date) {
-                orderToSave.start_date = orderToSave.items[0].start_date;
+            const saved = await saveOrder(newOrder);
+            if (saved.duplicate) {
+                setDuplicateNumber(saved.number);
+                setFormErrors({items:"订单号已存在，请核对上方原单或更换编号。"});
+                return;
             }
-            if (!orderToSave.due_date && orderToSave.items?.[0]?.due_date) {
-                orderToSave.due_date = orderToSave.items[0].due_date;
-            }
-            const response = await authFetch(url, {
-                method,
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify(orderToSave)
-            });
-            if (!response.ok) {
-                const failure = await response.json().catch(() => null);
-                throw new Error(failure?.error || '请检查订单信息后重试');
-            }
+            setSavedNumber(saved.number);
             onSaved?.();
             setShowOrderModal(false);
-            setNewOrder({
-                priority: 'medium',
-                status: 'pending',
-                start_date: '',
-                due_date: '',
-                order_name: '',
-                contact_id: undefined,
-                contact_name: undefined,
-                items: [{ part_name: '', quantity: 1, unit_price: 0, total_price: 0, status: 'pending', processes: [] }]
-            });
+            setNewOrder({});
             void refreshCurrentOrderList().catch(() => { setErrorTitle('订单已保存，列表未刷新'); setErrorMessage('订单已保存成功，请点击查询重新读取列表。'); setShowErrorModal(true); });
         }
         catch (error) {
@@ -779,6 +740,7 @@ export default function App() {
     };
     // Shared props for order-related components
     const baseOrderProps = {
+        orderRefresh,
         orders,
         orderTotal,
         editOrder,
@@ -873,6 +835,18 @@ export default function App() {
 
       {/* Main Content */}
       <main className="flex-1 bg-zinc-50 overflow-hidden flex flex-col !w-full !max-w-none !m-0 !p-0">
+        {listError && <div role="alert" className="flex items-center gap-3 px-4 py-2 bg-rose-50 text-rose-800">{listError}<button className="erp-btn" onClick={()=>void refreshCurrentOrderList().catch(()=>{})}>重新读取</button></div>}
+        {savedNumber && <div role="status" className="flex items-center gap-3 px-4 py-2 bg-emerald-50 text-emerald-900">订单 {savedNumber} 已保存
+          <button className="erp-btn" onClick={()=>{
+            const filters = {...createOrderFilters(),orderNumber:savedNumber};
+            setOrderFilters(filters); setAppliedOrderFilters(filters); setCurrentPage(1);
+            const target = activeTab.startsWith('production_') ? 'production_orders' : 'orders';
+            if(activeTab===target) void fetchOrdersWithFilters(filters,1,pageSize).catch(()=>{});
+            else setActiveTab(target);
+            setSavedNumber("");
+          }}>查看此单</button>
+          <button className="ml-auto" onClick={()=>setSavedNumber("")}>关闭</button>
+        </div>}
         {processNotice && <div role={processNotice.kind === 'error' ? 'alert' : 'status'} className={`px-4 py-3 text-sm flex justify-between gap-3 ${processNotice.kind === 'error' ? 'bg-rose-50 text-rose-700' : processNotice.kind === 'saving' ? 'bg-blue-50 text-blue-700' : 'bg-emerald-50 text-emerald-700'}`}><span>{processNotice.message}</span>{processNotice.kind !== 'saving' && <button onClick={() => setProcessNotice(null)} aria-label="关闭保存提示">关闭</button>}</div>}
         <div className="!w-full h-full flex flex-col py-0 md:py-0 min-h-0 !max-w-none !m-0 !p-0">
           <Suspense fallback={<div className="flex items-center justify-center h-full"><RefreshCw className="w-6 h-6 animate-spin text-zinc-400"/></div>}>
@@ -884,7 +858,7 @@ export default function App() {
       {/* Order Modal */}
       <AnimatePresence>
         {showOrderModal && (<Suspense fallback={null}>
-            <OrderModal show={showOrderModal && orderAccountReady} onClose={() => setShowOrderModal(false)} newOrder={newOrder} setNewOrder={setNewOrder} customers={customers} customerSearch={customerSearch} setCustomerSearch={setCustomerSearch} showCustomerDropdown={showCustomerDropdown} setShowCustomerDropdown={setShowCustomerDropdown} customerDropdownRef={customerDropdownRef} formErrors={formErrors} setFormErrors={setFormErrors} onSubmit={handleCreateOrder} isSaving={isSaving} hideCostFields={activeTab.startsWith('production_')} hidePriceFields={!canEditOrderPrices(authUser)}/>
+            <OrderModal duplicateNumber={duplicateNumber} onRouteSaved={()=>void refreshCurrentOrderList().catch(()=>{})} show={showOrderModal && orderAccountReady} onClose={() => setShowOrderModal(false)} newOrder={newOrder} setNewOrder={setNewOrder} customers={customers} customerSearch={customerSearch} setCustomerSearch={setCustomerSearch} showCustomerDropdown={showCustomerDropdown} setShowCustomerDropdown={setShowCustomerDropdown} customerDropdownRef={customerDropdownRef} formErrors={formErrors} setFormErrors={setFormErrors} onSubmit={handleCreateOrder} isSaving={isSaving} hideCostFields={activeTab.startsWith('production_')} hidePriceFields={!canEditOrderPrices(authUser)}/>
           </Suspense>)}
       </AnimatePresence>
 

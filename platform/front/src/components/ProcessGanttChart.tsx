@@ -15,6 +15,8 @@ import {
 } from "../utils/ganttSchedule";
 
 export interface GanttPart {
+  nextDue?: string;
+  review?: boolean;
   batches?: import("../types/productionFlow").DeliveryBatch[];
   batchLabel?: string;
   itemId: number;
@@ -432,7 +434,7 @@ export default function ProcessGanttChart({
       actual = nodeTime(delivery?.last_date);
     const delivered = delivery?.delivered_quantity || 0,
       required = group.quantity || 0;
-    const status =
+    const status = group.review ? "交付待核对" :
       delivered <= 0
         ? "待送货"
         : required > 0 && delivered >= required
@@ -453,7 +455,7 @@ export default function ProcessGanttChart({
       required > delivered && now > due
         ? `客户交期已过 ${Math.round((now - due) / DAY)} 天`
         : "";
-    const risk =
+    const risk = group.review ? "" :
       delivered >= required && required > 0
         ? deliveryLate
         : deliveryLate || planRisk || duePassed;
@@ -737,7 +739,7 @@ export default function ProcessGanttChart({
                         </span>
                         <span className="mx-1">·</span>
                         <span className="whitespace-nowrap">
-                          {processDate(group.dueDate)
+                          {group.review ? "交付待核对" : group.nextDue && group.batches?.length ? `下一交期 ${group.nextDue}` : processDate(group.dueDate)
                             ? `交期 ${processDate(group.dueDate)}`
                             : "交期未设置"}
                         </span>

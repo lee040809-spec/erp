@@ -277,7 +277,7 @@ func TestProcessTimelineTemporaryTables(t *testing.T) {
 		t.Fatal("order entry did not persist date-only plan or invented actual dates")
 	}
 	orderPayload := func(nodes string) string {
-		return fmt.Sprintf(`{"customer_id":1,"order_number":"DAY-ENTRY","start_date":"2026-10-06","due_date":"2026-10-08","items":[{"id":%d,"part_name":"DAY-ENTRY","quantity":10,"unit_price":3,"processes":[{"id":%d,"name":"铣削","status":"pending"%s}]}]}`, entryItem.ID, entryProcess.ID, nodes)
+		return withTestRevision(t, db, entryItem.OrderID, fmt.Sprintf(`{"customer_id":1,"order_number":"DAY-ENTRY","start_date":"2026-10-06","due_date":"2026-10-08","items":[{"id":%d,"part_name":"DAY-ENTRY","quantity":10,"unit_price":3,"processes":[{"id":%d,"name":"铣削","status":"pending"%s}]}]}`, entryItem.ID, entryProcess.ID, nodes))
 	}
 	call(orders.Update, orderPayload(`,"planned_start_at":"2026-10-07","planned_end_at":"2026-10-07"`), createdID, "", "user", 200)
 	call(orders.Update, orderPayload(""), createdID, "", "user", 200)

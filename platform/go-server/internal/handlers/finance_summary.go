@@ -37,6 +37,7 @@ func (h *ProductionFinanceHandler) GetSummary(c *gin.Context) {
 	for _, o := range s.Orders {
 		m := get(o.Month)
 		m.OrderAmount = o.Amount
+		m.UnpricedItems = o.Unpriced
 		m.OrderCosts = enteredOrderCosts(o)
 	}
 	for _, p := range s.Outputs {
@@ -60,9 +61,7 @@ func (h *ProductionFinanceHandler) GetSummary(c *gin.Context) {
 		get(p.Month).PeriodExpense = p.Amount
 	}
 	for _, cl := range s.Closings {
-		if m := byMonth[cl.AccountingMonth]; m != nil {
-			m.ClosingStatus = cl.Status
-		}
+		get(cl.AccountingMonth).ClosingStatus = cl.Status
 	}
 	annual := models.AnnualFinanceSummary{Year: year, OrderAmount: "0.00", OutputValue: "0.00", ProductionCost: "0.00", PeriodExpense: "0.00"}
 	months := make([]models.MonthlyFinanceSummary, 0)

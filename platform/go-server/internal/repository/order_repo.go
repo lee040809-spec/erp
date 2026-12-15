@@ -1,7 +1,6 @@
 package repository
 
 import (
-	"errors"
 	"machining-erp/internal/accounting"
 	"machining-erp/internal/drawings"
 	"machining-erp/internal/productionflow"
@@ -27,6 +26,10 @@ func (r *OrderRepository) Create(order *models.Order, items []models.OrderItem, 
 	if len(actors) > 0 {
 		actor = actors[0]
 	}
+	return r.CreateWithReceipt(order, items, actor, nil)
+}
+
+func (r *OrderRepository) CreateWithReceipt(order *models.Order, items []models.OrderItem, actor int64, receipt func(int64) error) (int64, error) {
 	err := r.db.Transaction(func(tx *gorm.DB) error {
 		order.OrderNumber = strings.TrimSpace(order.OrderNumber)
 		if err := checkOrderNumber(tx, order.CorpID, 0, order.OrderNumber); err != nil {
@@ -93,6 +96,9 @@ func (r *OrderRepository) Create(order *models.Order, items []models.OrderItem, 
 			}
 		}
 
+		if err := accounting.ValidateOrderAmounts(tx, order.CorpID, order.ID, nil); err != nil {
+			return err
+		}
 		if err := recalculateOrderAmounts(tx, order); err != nil {
 			return err
 		}
@@ -102,7 +108,13 @@ func (r *OrderRepository) Create(order *models.Order, items []models.OrderItem, 
 			statuses = append(statuses, string(item.Status))
 		}
 		order.Status = models.OrderStatus(utils.CalculateStatus(statuses))
-		return tx.Model(order).Omit("Items").Updates(map[string]interface{}{"status": order.Status, "total_amount": order.TotalAmount}).Error
+		if err := tx.Model(order).Omit("Items").Updates(map[string]interface{}{"status": order.Status, "total_amount": order.TotalAmount}).Error; err != nil {
+			return err
+		}
+		if receipt != nil {
+			return receipt(order.ID)
+		}
+		return nil
 	})
 
 	if err != nil {
@@ -111,159 +123,10 @@ func (r *OrderRepository) Create(order *models.Order, items []models.OrderItem, 
 	return int64(order.ID), nil
 }
 
-// handleProcesses 处理已存在订单项的工序更新逻辑
-func handleProcesses(tx *gorm.DB, itemID, corpID int64, processes []models.OrderProcess, actor int64, planProvided map[int64]bool, changes ...RouteChangeOptions) error {
-	var change RouteChangeOptions
-	if len(changes) > 0 {
-		change = changes[0]
-	}
-	tracked, err := productionflow.Enabled(tx, corpID, itemID)
-	if err != nil {
-		return err
-	}
-	// 获取旧的工序ID
-	var oldProcessIDs []int64
-	if err := tx.Model(&models.OrderProcess{}).Where("order_item_id = ? AND corp_id=?", itemID, corpID).Order("sort_order,id").Pluck("id", &oldProcessIDs).Error; err != nil {
-		return err
-	}
-	oldSet := map[int64]bool{}
-	for _, id := range oldProcessIDs {
-		oldSet[id] = true
-	}
-
-	// 收集前端传来的工序ID
-	newProcessIDs := make(map[int64]bool)
-	newProcessNames := make(map[int64]string)
-	for _, p := range processes {
-		if p.ID != 0 {
-			if !oldSet[p.ID] {
-				return ErrOrderScope
-			}
-			newProcessIDs[p.ID] = true
-			newProcessNames[p.ID] = p.Name
-		}
-	}
-
-	// Validate deletions before route changes, retaining the original actual-time error.
-	for _, oldPID := range oldProcessIDs {
-		if !newProcessIDs[oldPID] {
-			if err := protectTimedProcess(tx, corpID, oldPID); err != nil && (!change.AllowProcessedChanges || !errors.Is(err, ErrTimedProcess)) {
-				return err
-			}
-		}
-	}
-	if err := productionflow.GuardRoute(tx, corpID, itemID, processes, change.AllowProcessedChanges); err != nil {
-		return err
-	}
-	// 删除不再存在的工序
-	for _, oldPID := range oldProcessIDs {
-		if !newProcessIDs[oldPID] {
-			var previous models.OrderProcess
-			if err := tx.Where("id=? AND corp_id=? AND order_item_id=?", oldPID, corpID, itemID).Take(&previous).Error; err != nil {
-				return err
-			}
-			after := previous
-			for i, id := range oldProcessIDs {
-				if id != oldPID {
-					continue
-				}
-				for _, nextID := range oldProcessIDs[i+1:] {
-					if newProcessIDs[nextID] && newProcessNames[nextID] != "送货" {
-						anchor := nextID
-						after.RetiredBeforeID = &anchor
-						break
-					}
-				}
-				break
-			}
-			after.DeletedAt = gorm.DeletedAt{Time: time.Now(), Valid: true}
-			reason := change.Reason
-			if reason == "" {
-				reason = "订单编辑移除工序；保留原有工序历史"
-			}
-			if err := RecordProcessTimeEvent(tx, previous, after, actor, "route", reason); err != nil {
-				return err
-			}
-			if err := tx.Model(&previous).Update("deleted_at", after.DeletedAt.Time).Error; err != nil {
-				return err
-			}
-		}
-	}
-
-	// 更新或插入工序
-	for j := range processes {
-		if err := models.NormalizeCuttingSpec(&processes[j]); err != nil {
-			return err
-		}
-		processes[j].OrderItemID = itemID
-		processes[j].CorpID = corpID
-		processes[j].SortOrder = j
-
-		if processes[j].ID != 0 {
-			var previous models.OrderProcess
-			if err := tx.Where("id=? AND corp_id=? AND order_item_id=?", processes[j].ID, corpID, itemID).Take(&previous).Error; err != nil {
-				return err
-			}
-			if processes[j].CuttingSpec == nil {
-				processes[j].CuttingSpec = previous.CuttingSpec
-			}
-			timeFields, err := ApplyProcessTimeTransition(tx, previous, processes[j].Status, actor)
-			if err != nil {
-				return err
-			}
-			fields := map[string]interface{}{"name": processes[j].Name, "is_outsourced": processes[j].IsOutsourced, "outsourcing_fee": processes[j].OutsourcingFee, "status": processes[j].Status, "sort_order": j}
-			if processes[j].CuttingSpec != nil {
-				fields["cutting_spec"] = *processes[j].CuttingSpec
-			}
-			for key, value := range timeFields {
-				fields[key] = value
-			}
-			if planProvided[processes[j].ID] {
-				beforePlan := previous
-				beforePlan.Status = processes[j].Status
-				if v, ok := timeFields["actual_start_at"].(time.Time); ok {
-					beforePlan.ActualStartAt = &v
-				}
-				if v, ok := timeFields["actual_end_at"].(time.Time); ok {
-					beforePlan.ActualEndAt = &v
-				}
-				afterPlan := beforePlan
-				afterPlan.PlannedStartAt, afterPlan.PlannedEndAt = processes[j].PlannedStartAt, processes[j].PlannedEndAt
-				if err := utils.ValidateProcessPlan(afterPlan.PlannedStartAt, afterPlan.PlannedEndAt); err != nil {
-					return err
-				}
-				fields["planned_start_at"], fields["planned_end_at"] = afterPlan.PlannedStartAt, afterPlan.PlannedEndAt
-				if err := RecordProcessTimeEvent(tx, beforePlan, afterPlan, actor, "order", "订单编辑调整工序计划日期"); err != nil {
-					return err
-				}
-			}
-			if !models.SameCuttingSpec(previous.CuttingSpec, processes[j].CuttingSpec) || previous.Name != processes[j].Name || previous.SortOrder != j || previous.IsOutsourced != processes[j].IsOutsourced {
-				after := previous
-				after.CuttingSpec = processes[j].CuttingSpec
-				after.Name, after.SortOrder, after.IsOutsourced = processes[j].Name, j, processes[j].IsOutsourced
-				if err := RecordProcessTimeEvent(tx, previous, after, actor, "route", routeChangeReason(change)); err != nil {
-					return err
-				}
-			}
-			// 有ID，执行更新
-			if err := tx.Model(&models.OrderProcess{}).Where("id = ? AND order_item_id = ? AND corp_id=?", processes[j].ID, itemID, corpID).Updates(fields).Error; err != nil {
-				return err
-			}
-		} else {
-			// 没有ID，插入新工序
-			if err := tx.Create(&processes[j]).Error; err != nil {
-				return err
-			}
-		}
-	}
-
-	if tracked {
-		return productionflow.ReconcileRoute(tx, corpID, itemID)
-	}
-	return nil
-}
-
 type OrderUpdateOptions struct {
+	EditToken            string
+	Removed, Unchanged   []int64
+	Verify               bool
 	ActorID              int64
 	TaxProvided          map[int64]bool
 	UnitPriceProvided    map[int64]bool
@@ -294,6 +157,11 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("order_id=? AND corp_id=?", order.ID, order.CorpID).Order("id").Find(&oldItems).Error; err != nil {
 			return err
 		}
+		if len(options) > 0 && options[0].Verify {
+			if err := verifyOrderEdit(tx, existing, oldItems, items, options[0]); err != nil {
+				return err
+			}
+		}
 		oldByID := map[int64]models.OrderItem{}
 		for _, it := range oldItems {
 			oldByID[it.ID] = it
@@ -323,6 +191,11 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 
 			// 收集前端传来的订单项ID
 			newItemIDs := make(map[int64]bool)
+			if len(options) > 0 && options[0].Verify {
+				for _, id := range options[0].Unchanged {
+					newItemIDs[id] = true
+				}
+			}
 			for _, item := range items {
 				if item.ID != 0 {
 					if _, ok := oldByID[item.ID]; !ok {
@@ -332,6 +205,10 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 				}
 			}
 
+			totals, err := loadOrderProgress(tx, order.CorpID, items)
+			if err != nil {
+				return err
+			}
 			// 删除不再存在的订单项和其工序
 			for _, oldID := range oldItemIDs {
 				if !newItemIDs[oldID] {
@@ -341,7 +218,7 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 					if err := tx.Exec("DELETE FROM production_plans WHERE corp_id=? AND order_item_id=?", order.CorpID, oldID).Error; err != nil {
 						return err
 					}
-					if err := tx.Delete(&models.OrderProcess{}, "order_item_id = ? AND corp_id=?", oldID, order.CorpID).Error; err != nil {
+					if err := deleteUnusedSteps(tx, order.CorpID, []int64{oldID}); err != nil {
 						return err
 					}
 					if err := tx.Where("corp_id=?", order.CorpID).Delete(&models.OrderItem{}, oldID).Error; err != nil {
@@ -390,8 +267,8 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 							items[i].ProductionQuantity = items[i].Quantity
 						}
 					}
-					if old.Status == models.OrderStatusDelivered {
-						items[i].Status = old.Status
+					if deliveryComplete(old, items[i].Quantity) {
+						items[i].Status = models.OrderStatusDelivered
 					}
 					if len(options) > 0 && !options[0].TaxProvided[items[i].ID] {
 						items[i].TaxInclusive = old.TaxInclusive
@@ -402,28 +279,21 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 					if items[i].Currency == "" {
 						items[i].Currency = old.Currency
 					}
-					var posted struct {
-						Count    int64
-						Quantity float64
-						Billable float64
-					}
-					if err := tx.Raw("SELECT COUNT(*) AS count,COALESCE(SUM(CASE WHEN status='confirmed' THEN qualified_quantity ELSE 0 END),0) AS quantity,COALESCE(SUM(CASE WHEN status='confirmed' THEN billable_quantity ELSE 0 END),0) AS billable FROM production_completions WHERE corp_id=? AND order_item_id=?", order.CorpID, items[i].ID).Scan(&posted).Error; err != nil {
-						return err
-					}
-					if e := productionflow.GuardQuantities(tx, order.CorpID, items[i].ID, items[i].Quantity, items[i].ProductionQuantity); e != nil {
-						return e
-					}
-					if e := productionflow.GuardDates(tx, items[i]); e != nil {
+					posted := totals[items[i].ID]
+					if e := productionflow.GuardOrderItem(tx, items[i]); e != nil {
 						return e
 					}
 					if err := validateProductionQuantities(items[i].Quantity, items[i].ProductionQuantity, items[i].ScrapQuantity, posted.Quantity, posted.Billable); err != nil {
 						return err
 					}
-					if posted.Count == 0 && old.Status == models.OrderStatusCompleted {
+					if items[i].Quantity != old.Quantity && (posted.Quantity > posted.Billable || (posted.Count == 0 && (old.Status == models.OrderStatusCompleted || old.Status == models.OrderStatusDelivered))) {
+						return ErrPostedExpansion
+					}
+					if posted.Count == 0 && old.Status == models.OrderStatusCompleted && items[i].Status != models.OrderStatusDelivered {
 						items[i].Status = old.Status
 					}
 					if posted.Count > 0 {
-						if old.Status != models.OrderStatusDelivered {
+						if items[i].Status != models.OrderStatusDelivered {
 							if posted.Quantity >= float64(items[i].Quantity) {
 								items[i].Status = models.OrderStatusCompleted
 							} else {
@@ -431,6 +301,9 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 							}
 						}
 						items[i].CompletionDate = old.CompletionDate
+						if posted.Quantity < float64(items[i].Quantity) {
+							items[i].CompletionDate = nil
+						}
 						if items[i].SupplyMode != old.SupplyMode || items[i].Currency != old.Currency || items[i].TaxInclusive != old.TaxInclusive {
 							return ErrPostedBasis
 						}
@@ -440,7 +313,9 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 						items[i].ToolCost, items[i].FixtureCost = nil, nil
 						items[i].MaterialCost, items[i].OtherCost = nil, nil
 						var oldProcesses []models.OrderProcess
-						if err := tx.Where("order_item_id=? AND corp_id=?", old.ID, order.CorpID).Find(&oldProcesses).Error; err != nil {
+						if options[0].Verify {
+							oldProcesses = old.Processes
+						} else if err := tx.Where("order_item_id=? AND corp_id=?", old.ID, order.CorpID).Find(&oldProcesses).Error; err != nil {
 							return err
 						}
 						fees := map[int64]float64{}
@@ -607,7 +482,7 @@ func cloneUpdateItems(items []models.OrderItem) []models.OrderItem {
 }
 
 func recalculateOrderAmounts(tx *gorm.DB, order *models.Order) error {
-	if err := tx.Exec("UPDATE order_items SET total_price=ROUND(quantity*unit_price,2) WHERE order_id=? AND corp_id=?", order.ID, order.CorpID).Error; err != nil {
+	if err := tx.Exec("UPDATE order_items SET total_price=ROUND(quantity*unit_price,2) WHERE order_id=? AND corp_id=? AND NOT(total_price <=> ROUND(quantity*unit_price,2))", order.ID, order.CorpID).Error; err != nil {
 		return err
 	}
 	return tx.Table("order_items").Where("order_id=? AND corp_id=?", order.ID, order.CorpID).Select("COALESCE(SUM(total_price),0)").Scan(&order.TotalAmount).Error
@@ -652,15 +527,15 @@ func (r *OrderRepository) Delete(id, corpID int64) error {
 				return err
 			}
 		}
-		var itemIDs []int
+		var itemIDs []int64
 		for _, it := range items {
-			itemIDs = append(itemIDs, int(it.ID))
+			itemIDs = append(itemIDs, it.ID)
 		}
 		if len(itemIDs) > 0 {
 			if err := tx.Exec("DELETE FROM production_plans WHERE corp_id=? AND order_item_id IN ?", corpID, itemIDs).Error; err != nil {
 				return err
 			}
-			if err := tx.Delete(&models.OrderProcess{}, "order_item_id IN ? AND corp_id=?", itemIDs, corpID).Error; err != nil {
+			if err := deleteUnusedSteps(tx, corpID, itemIDs); err != nil {
 				return err
 			}
 		}
@@ -762,7 +637,7 @@ type DashboardStats struct {
 // GetDashboardStats 获取看板卡片统计数据
 func (r *OrderRepository) GetDashboardStats(corpID int64) (*DashboardStats, error) {
 	stats := &DashboardStats{}
-	today := time.Now().Format("2006-01-02")
+	today := productionflow.Today()
 
 	// 统计各状态的零件数量
 	query := r.db.Table("order_items as oi").
@@ -794,13 +669,11 @@ func (r *OrderRepository) GetDashboardStats(corpID int64) (*DashboardStats, erro
 	completedQuery = completedQuery.Where("o.corp_id = ? AND oi.corp_id=?", corpID, corpID)
 	completedQuery.Count(&stats.CompletedCount)
 
-	// 逾期订单：零件交期 < 今天 且订单状态未完成
-	overdueQuery := r.db.Table("order_items as oi").
-		Joins("JOIN orders o ON o.id = oi.order_id").
-		Where("oi.due_date IS NOT NULL AND oi.due_date < ?", today).
-		Where("o.status NOT IN ?", []string{"delivered", "completed"})
-	overdueQuery = overdueQuery.Where("o.corp_id = ?", corpID)
-	overdueQuery.Count(&stats.OverdueCount)
+	// Match the workbench and the overdue menu even for a completed order.
+	if err := r.db.Table("order_items AS i").Joins("JOIN orders o ON o.id=i.order_id AND o.corp_id=i.corp_id").Joins(DeliveryJoins, corpID, corpID, corpID).
+		Where("i.corp_id=? AND "+OverdueSQL, corpID, today).Distinct("i.order_id").Count(&stats.OverdueCount).Error; err != nil {
+		return nil, err
+	}
 
 	// 告警订单：根据规则统计
 	warningIDs, err := r.getOrderIDsByRuleType(int(corpID), "warning")

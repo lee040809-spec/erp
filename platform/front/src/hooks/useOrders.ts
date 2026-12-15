@@ -1,3 +1,4 @@
+import { submissionID } from '../features/orders/orderSubmission';
 import { businessToday } from '../utils/businessDate';
 import React, { useCallback, useRef } from 'react';
 import { Order, OrderProcess } from '../types';
@@ -5,7 +6,6 @@ import { saveProcessStatus, ProcessSaveNotice } from '../services/processStatus'
 import { formatDateForInput } from '../components/shared';
 
 export function useOrders(
-  orders: Order[],
   setOrders: React.Dispatch<React.SetStateAction<Order[]>>,
   fetchData: () => void | Promise<void>,
   notify: (notice: ProcessSaveNotice) => void
@@ -51,6 +51,9 @@ export function useOrders(
 
     setNewOrder({
       id: order.id,
+      edit_token: order.edit_token,
+      unchanged_item_ids: (order.items || []).flatMap(item => item.id ? [item.id] : []),
+      removed_item_ids: [],
       order_number: order.order_number,
       order_name: order.order_name,
       customer_id: order.customer_id,
@@ -81,6 +84,7 @@ export function useOrders(
           id: p.id,
           order_item_id: p.order_item_id,
           name: p.name,
+          cutting_spec: p.cutting_spec,
           is_outsourced: p.is_outsourced,
           outsourcing_fee: p.outsourcing_fee,
           status: p.status,
@@ -100,34 +104,17 @@ export function useOrders(
     setNewOrder: (order: Partial<Order>) => void,
     setShowOrderModal: (show: boolean) => void
   ) => {
-    const today = new Date();
-    const dateStr = today.getFullYear().toString() +
-                    (today.getMonth() + 1).toString().padStart(2, '0') +
-                    today.getDate().toString().padStart(2, '0');
-    const prefix = `YHS-${dateStr}-`;
-
-    const todayOrders = orders.filter(o => o.order_number?.startsWith(prefix));
-    let nextSuffix = 1;
-    if (todayOrders.length > 0) {
-      const suffixes = todayOrders.map(o => {
-        const parts = o.order_number!.split('-');
-        const lastPart = parts[parts.length - 1];
-        return parseInt(lastPart) || 0;
-      });
-      nextSuffix = Math.max(...suffixes) + 1;
-    }
-    const generatedOrderNumber = `${prefix}${nextSuffix.toString().padStart(3, '0')}`;
-
     setNewOrder({
       priority: 'medium',
       status: 'pending',
       start_date: businessToday(),
       due_date: '',
-      order_number: generatedOrderNumber,
+      order_number: '',
+      request_id: submissionID(),
       items: [{ part_name: '', quantity: 1, unit_price: 0, processes: [] }]
     } as Partial<Order>);
     setShowOrderModal(true);
-  }, [orders]);
+  }, []);
 
   return {
     getOrderMaxDueDate,

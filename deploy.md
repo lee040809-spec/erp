@@ -4,7 +4,7 @@
 
 上传的图纸原文件保存在 Go 后端所在服务器的磁盘中；数据库保存文件标识、名称、版本及零件关联。预览、打印和下载仍通过带权限校验的 API 读取，不要将图纸目录配置为 Nginx 公开静态目录。
 
-在服务器后端配置文件 `/opt/erp/.env` 中增加下面一行（如已使用 `/opt/erp/.env.production`，则在该文件中设置）：
+Linux 生产环境如需覆盖打包时的图纸目录，在服务工作目录的 `/opt/erp/.env.production` 中设置以下变量。
 
 ```dotenv
 DRAWING_STORAGE_DIR=/var/lib/machining-erp/drawings
@@ -34,6 +34,12 @@ sudo install -d -m 700 -o erp -g erp /var/lib/machining-erp/drawings
 
 将 releases 中的私有 tar.gz 通过安全渠道复制到云服务器，解压到 /opt/erp。不要把包或二进制提交 Git。创建非登录运行账号 erp，为其提供程序执行权限和图纸目录读写权限。前端文件需允许 Nginx 用户读取，后端程序仅由运行账号读取执行。
 
+新建订单的本机防重记录存放在服务工作目录的 `data/order-requests/`。首次部署前，按实际服务账号创建目录，升级时保留，并与对应数据库一起备份。不同服务器各自保存记录，无法凭此阻止跨服务器同时建单。
+
+```sh
+sudo install -d -m 700 -o erp -g erp /opt/erp/data/order-requests
+```
+
 审核包内 erp.service、nginx-erp.conf 后，分别安装到系统服务和 Nginx 站点目录；不要覆盖整份 nginx.conf。示例已匹配 /platform/ 路径，并允许 25MB 请求以容纳最大 20MB 图纸。根据现有站点配置端口、域名和证书。
 
 ```sh
@@ -44,7 +50,9 @@ sudo systemctl reload nginx
 sudo journalctl -u erp -n 50
 ```
 
-检查页面、/api/platform/health、登录及新旧图纸预览。程序已嵌入生产配置，无需另传 .env.production；有外部覆盖需要时，将该文件放在服务工作目录 /opt/erp，限制权限后重启服务。外部配置优先级高于嵌入默认值，系统环境变量优先级最高。
+部署后检查页面、`/api/platform/health`、登录和新旧图纸预览。用浏览器网络面板找到实际请求的 `pdf.worker*.mjs` 地址，运行 `curl -I "完整地址"`，确认返回 200 且 `Content-Type` 为 `text/javascript` 或 `application/javascript`。如果返回 HTML 或二进制类型，检查站点的静态文件路径与 `.mjs` 规则。若上传返回 413，检查每层代理的请求大小限制是否为表单预留空间。单份图纸仍限制为 20 MB。
+
+程序已嵌入生产配置，无需另传 .env.production；有外部覆盖需要时，将该文件放在服务工作目录 /opt/erp，限制权限后重启服务。外部配置优先级高于嵌入默认值，系统环境变量优先级最高。
 
 切换程序前备份数据库和图纸并核对结构升级，部署包不自动建表、迁移业务数据或复制图纸。旧 Windows 本地启动方式只是开发兼容入口，不再作为发布包提供。
 

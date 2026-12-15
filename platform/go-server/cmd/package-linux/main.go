@@ -214,8 +214,57 @@ func addText(tw *tar.Writer, name, text string) error {
 
 func deploymentFiles(port string) map[string]string {
 	return map[string]string{
-		"erp.service":    "[Unit]\nDescription=Machining ERP\nAfter=network-online.target\nWants=network-online.target\n[Service]\nUser=erp\nGroup=erp\nWorkingDirectory=/opt/erp\nExecStart=/opt/erp/erp-server\nEnvironment=GO_ENV=production\nUMask=0077\nRestart=on-failure\nRestartSec=5\n[Install]\nWantedBy=multi-user.target\n",
-		"nginx-erp.conf": "server {\n listen 80;\n server_name _;\n root /opt/erp/frontend;\n client_max_body_size 25m;\n location = / { return 302 /platform/; }\n location = /platform { return 302 /platform/; }\n location /platform/ { try_files $uri $uri/ /platform/index.html; }\n location /api/ { proxy_pass http://127.0.0.1:" + port + "; proxy_set_header Host $host; proxy_set_header X-Real-IP $remote_addr; proxy_set_header X-Forwarded-Proto $scheme; }\n location ~ /\\. { deny all; }\n}\n",
-		"INSTALL.txt":    "Linux-only package. The erp-server binary contains PRIVATE database/SMTP configuration. Do not upload this package or binary to Git.\nExtract into /opt/erp; create a non-login service account named erp, and give it read/execute access to the binary.\nCreate the configured drawing directory and grant only the erp service user read/write access. Existing drawings must be copied separately; they are not in this archive.\nDatabase schema/data are not initialized by this package. Back up and check migrations before starting against an existing database.\nCopy frontend into a directory readable by nginx; this example uses /opt/erp/frontend/platform. Keep the binary private to the service user.\nReview erp.service and nginx-erp.conf for your actual paths and existing sites before installing them. Do not replace the full nginx configuration blindly.\nAfter installing the service unit: systemctl daemon-reload; systemctl enable --now erp. Check journalctl -u erp and /api/platform/health.\nThe binary starts from embedded production defaults without an env file. Optional .env.production in the service working directory overrides embedded keys; explicit process environment has highest priority. Development .env is never loaded in production.\nChanging embedded secrets requires rebuilding and replacing the binary; external .env.production can override without rebuilding.\n",
+		"erp.service": `[Unit]
+Description=Machining ERP
+After=network-online.target
+Wants=network-online.target
+[Service]
+User=erp
+Group=erp
+WorkingDirectory=/opt/erp
+ExecStart=/opt/erp/erp-server
+Environment=GO_ENV=production
+UMask=0077
+Restart=on-failure
+RestartSec=5
+[Install]
+WantedBy=multi-user.target
+`,
+		"nginx-erp.conf": fmt.Sprintf(`server {
+    listen 80;
+    server_name _;
+    root /opt/erp/frontend;
+    client_max_body_size 25m;
+
+    location = / { return 302 /platform/; }
+    location = /platform { return 302 /platform/; }
+    location /platform/ { try_files $uri $uri/ /platform/index.html; }
+
+    location ^~ /api/ {
+        proxy_pass http://127.0.0.1:%s;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+    }
+
+    location ~ /\. { deny all; }
+    location ~* \.mjs$ {
+        types { }
+        default_type text/javascript;
+        try_files $uri =404;
+    }
+}
+`, port),
+		"INSTALL.txt": `Linux-only package. The erp-server binary contains PRIVATE database/SMTP configuration. Do not upload this package or binary to Git.
+Extract into /opt/erp; create a non-login service account named erp, and give it read/execute access to the binary.
+Create the configured drawing directory and grant only the erp service user read/write access. Existing drawings must be copied separately; they are not in this archive.
+Create /opt/erp/data/order-requests (owner erp, mode 0700) for local order submission receipts. Preserve this directory across upgrades and back it up with the matching database.
+Database schema/data are not initialized by this package. Back up and check migrations before starting against an existing database.
+Copy frontend into a directory readable by nginx; this example uses /opt/erp/frontend/platform. Keep the binary private to the service user.
+Review erp.service and nginx-erp.conf for your actual paths and existing sites before installing them. Do not replace the full nginx configuration blindly.
+After installing the service unit: systemctl daemon-reload; systemctl enable --now erp. Check journalctl -u erp and /api/platform/health.
+The binary starts from embedded production defaults without an env file. Optional .env.production in the service working directory overrides embedded keys; explicit process environment has highest priority. Development .env is never loaded in production.
+Changing embedded secrets requires rebuilding and replacing the binary; external .env.production can override without rebuilding.
+`,
 	}
 }

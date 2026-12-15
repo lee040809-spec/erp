@@ -23,6 +23,7 @@ const (
 )
 
 type Order struct {
+	EditToken         string      `gorm:"-" json:"edit_token,omitempty"`
 	ID                int64       `gorm:"primaryKey;autoIncrement" json:"id"`
 	CorpID            int64       `gorm:"column:corp_id;default:0" json:"corp_id"`
 	CustomerID        *int64      `gorm:"column:customer_id" json:"customer_id"`
@@ -45,6 +46,8 @@ type Order struct {
 func (Order) TableName() string { return "orders" }
 
 type OrderItem struct {
+	DeliveryReview      bool                 `gorm:"-" json:"delivery_review"`
+	DeliveryOverdue     bool                 `gorm:"-" json:"delivery_overdue"`
 	DeliveryPlan        []DeliveryBatchInput `gorm:"-" json:"delivery_plan,omitempty"`
 	FlowTracking        bool                 `gorm:"-" json:"flow_tracking"`
 	DeliveryBatches     []DeliveryBatch      `gorm:"-" json:"delivery_batches"`

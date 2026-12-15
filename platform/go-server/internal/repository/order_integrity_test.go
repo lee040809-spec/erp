@@ -46,7 +46,7 @@ func TestOrderIntegrityTemporaryTables(t *testing.T) {
 	t.Run("existing_reference_integrity", func(t *testing.T) {
 		for _, q := range []string{
 			"SELECT COUNT(*) FROM order_items i LEFT JOIN orders o ON o.id=i.order_id WHERE o.id IS NULL OR i.corp_id<>o.corp_id",
-			"SELECT COUNT(*) FROM order_processes p LEFT JOIN order_items i ON i.id=p.order_item_id WHERE i.id IS NULL OR p.corp_id<>i.corp_id",
+			"SELECT COUNT(*) FROM order_processes p LEFT JOIN order_items i ON i.id=p.order_item_id WHERE p.deleted_at IS NULL AND (i.id IS NULL OR p.corp_id<>i.corp_id)",
 			"SELECT COUNT(*) FROM production_completions p LEFT JOIN order_items i ON i.id=p.order_item_id LEFT JOIN orders o ON o.id=p.order_id WHERE i.id IS NULL OR o.id IS NULL OR p.corp_id<>i.corp_id OR p.order_id<>i.order_id OR p.corp_id<>o.corp_id",
 			"SELECT COUNT(*) FROM cost_entries c LEFT JOIN orders o ON o.id=c.order_id LEFT JOIN order_items i ON i.id=c.order_item_id WHERE (c.order_id IS NOT NULL AND (o.id IS NULL OR c.corp_id<>o.corp_id)) OR (c.order_item_id IS NOT NULL AND (i.id IS NULL OR c.corp_id<>i.corp_id)) OR (c.order_id IS NOT NULL AND c.order_item_id IS NOT NULL AND c.order_id<>i.order_id)",
 		} {

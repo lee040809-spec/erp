@@ -87,7 +87,7 @@ func TestCuttingSpecTemporaryTables(t *testing.T) {
 	}
 	orders := NewOrderHandler(repository.NewOrderRepository(db), nil, nil, nil, db)
 	payload := func(spec string) string {
-		return `{"order_number":"SPEC","start_date":"2026-09-20","due_date":"2026-10-20","items":[{"id":1,"part_name":"TIMED","quantity":10,"production_quantity":10,"unit_price":3,"processes":[{"id":1,"name":"下料","is_outsourced":true,"outsourcing_fee":100,"status":"pending"` + spec + `},{"id":3,"name":"送货","status":"pending"},{"id":4,"name":"历史加工","status":"completed"}]}]}`
+		return withTestRevision(t, db, 1, `{"order_number":"SPEC","start_date":"2026-09-20","due_date":"2026-10-20","items":[{"id":1,"part_name":"TIMED","quantity":10,"production_quantity":10,"unit_price":3,"processes":[{"id":1,"name":"下料","is_outsourced":true,"outsourcing_fee":100,"status":"pending"`+spec+`},{"id":3,"name":"送货","status":"pending"},{"id":4,"name":"历史加工","status":"completed"}]}]}`)
 	}
 	call(orders.Update, payload(`,"cutting_spec":"  Φ30 × 80 mm  "`), "1", "", "admin", 200)
 	call(orders.Update, payload(""), "1", "", "admin", 200)

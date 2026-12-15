@@ -112,36 +112,36 @@ func TestWorkbenchTemporaryTables(t *testing.T) {
 	}
 	exec("UPDATE orders SET start_date='2026-09-20' WHERE id=1")
 	stats := result["stats"].(map[string]interface{})
-	if stats["unassigned"] != float64(2) || stats["outsourced"] != float64(1) {
+	if stats["unassigned"] != float64(2) || stats["outsourced"] != float64(0) {
 		t.Fatal("stats incorrect")
 	}
-	outsourced := call(h.List, "", "/?view=outsourced", "admin", 200)["data"].(map[string]interface{})
+	outsourced := call(h.List, "", "/?view=legacy_outsource", "admin", 200)["data"].(map[string]interface{})
 	if outsourced["total"] != float64(1) {
 		t.Fatal("outsourced category must return its matching item")
 	}
-	for _, category := range []string{"all", "unassigned", "today", "overdue", "blocked", "outsourced"} {
+	for _, category := range []string{"all", "unassigned", "today", "overdue", "blocked", "outsourced", "review", "dispatch", "quality", "surplus", "ready", "settlement", "settled", "needs_order"} {
 		call(h.List, "", "/?view="+category, "admin", 200)
 	}
 	for _, sample := range []struct {
 		search string
 		want   float64
 	}{{"TEST", 1}, {"LATE", 0}} {
-		data := call(h.List, "", "/?view=outsourced&search="+sample.search, "admin", 200)["data"].(map[string]interface{})
+		data := call(h.List, "", "/?view=legacy_outsource&search="+sample.search, "admin", 200)["data"].(map[string]interface{})
 		if data["total"] != sample.want {
 			t.Fatal("outsourced search does not match its category")
 		}
 	}
 	// Pending external work belongs to the current category; completed and delivery steps do not.
 	exec("UPDATE order_processes SET status='pending' WHERE id=1")
-	if call(h.List, "", "/?view=outsourced", "admin", 200)["data"].(map[string]interface{})["total"] != float64(1) {
+	if call(h.List, "", "/?view=legacy_outsource", "admin", 200)["data"].(map[string]interface{})["total"] != float64(1) {
 		t.Fatal("pending external work must be included")
 	}
 	exec("UPDATE order_processes SET status='completed' WHERE id=1")
-	if call(h.List, "", "/?view=outsourced", "admin", 200)["data"].(map[string]interface{})["total"] != float64(0) {
+	if call(h.List, "", "/?view=legacy_outsource", "admin", 200)["data"].(map[string]interface{})["total"] != float64(0) {
 		t.Fatal("completed external work must be excluded")
 	}
 	exec("UPDATE order_processes SET name='送货',status='processing' WHERE id=1")
-	if call(h.List, "", "/?view=outsourced", "admin", 200)["data"].(map[string]interface{})["total"] != float64(0) {
+	if call(h.List, "", "/?view=legacy_outsource", "admin", 200)["data"].(map[string]interface{})["total"] != float64(0) {
 		t.Fatal("delivery must not count as external manufacturing")
 	}
 	exec("UPDATE order_processes SET name='加工' WHERE id=1")
@@ -221,10 +221,16 @@ func TestWorkbenchTemporaryTables(t *testing.T) {
 	orders := NewOrderHandler(orderRepo, itemRepo, processRepo, nil, db)
 	exec("UPDATE order_items SET unit_price=20,total_price=200,tool_cost=5,material_cost=7 WHERE id=1")
 	exec("UPDATE order_processes SET outsourcing_fee=77 WHERE id=1")
-	maskedTasks:=call(h.List,"","/?pageSize=100","user",200)["data"].(map[string]interface{})["items"].([]interface{})
-	for _,raw:=range maskedTasks { if raw.(map[string]interface{})["order_costs"]!=nil { t.Fatal("production-only user received order costs") } }
-	visibleCosts:=call(h.List,"","/?search=TEST","admin",200)["data"].(map[string]interface{})["items"].([]interface{})[0].(map[string]interface{})["order_costs"].(map[string]interface{})
-	if !sameDecimal(visibleCosts["material"].(string),"7") || !sameDecimal(visibleCosts["tool"].(string),"5") || !sameDecimal(visibleCosts["outsourcing"].(string),"77") { t.Fatalf("workbench costs missing: %+v",visibleCosts) }
+	maskedTasks := call(h.List, "", "/?pageSize=100", "user", 200)["data"].(map[string]interface{})["items"].([]interface{})
+	for _, raw := range maskedTasks {
+		if raw.(map[string]interface{})["order_costs"] != nil {
+			t.Fatal("production-only user received order costs")
+		}
+	}
+	visibleCosts := call(h.List, "", "/?search=TEST", "admin", 200)["data"].(map[string]interface{})["items"].([]interface{})[0].(map[string]interface{})["order_costs"].(map[string]interface{})
+	if !sameDecimal(visibleCosts["material"].(string), "7") || !sameDecimal(visibleCosts["tool"].(string), "5") || !sameDecimal(visibleCosts["outsourcing"].(string), "77") {
+		t.Fatalf("workbench costs missing: %+v", visibleCosts)
+	}
 	maskedOrder := call(orders.List, "", "/?pageSize=10", "user", 200)["data"].([]interface{})[0].(map[string]interface{})
 	if maskedOrder["total_amount"] != nil {
 		t.Fatal("production order response leaked total")
@@ -236,7 +242,7 @@ func TestWorkbenchTemporaryTables(t *testing.T) {
 	call(orders.Delete, "", "/", "user", 403)
 	exec("INSERT INTO resources(id,resource_key) VALUES(3,'production_orders'),(4,'orders')")
 	exec("INSERT INTO permissions VALUES(9,0,3)")
-	request := `{"start_date":"2026-10-05","due_date":"2026-10-06","total_amount":99999,"items":[{"id":1,"part_name":"TEST","quantity":10,"unit_price":999,"tool_cost":999,"material_cost":999,"processes":[{"id":1,"name":"加工","status":"processing","is_outsourced":true,"outsourcing_fee":999}]},{"id":2,"part_name":"LATE","quantity":20},{"id":4,"part_name":"DONE","quantity":10}]}`
+	request := `{"order_number":"WB-1","start_date":"2026-10-05","due_date":"2026-10-06","total_amount":99999,"items":[{"id":1,"part_name":"TEST","quantity":10,"unit_price":999,"tool_cost":999,"material_cost":999,"processes":[{"id":1,"name":"加工","status":"processing","is_outsourced":true,"outsourcing_fee":999}]},{"id":2,"part_name":"LATE","quantity":20},{"id":4,"part_name":"DONE","quantity":10}]}`
 	patchOrder := func(fn gin.HandlerFunc, body string, want int) {
 		t.Helper()
 		rec := httptest.NewRecorder()
@@ -252,7 +258,9 @@ func TestWorkbenchTemporaryTables(t *testing.T) {
 			t.Fatalf("order save status %d want %d: %s", rec.Code, want, rec.Body.String())
 		}
 	}
-	patchOrder(orders.Update, request, 200)
+	firstEdit := withTestRevision(t, db, 1, request)
+	patchOrder(orders.Update, firstEdit, 200)
+	patchOrder(orders.Update, firstEdit, 409)
 	var actual struct{ UnitPrice, ToolCost, MaterialCost, TotalPrice float64 }
 	check(db.Table("order_items").Where("id=1").Take(&actual).Error)
 	var actualFee float64
@@ -262,23 +270,32 @@ func TestWorkbenchTemporaryTables(t *testing.T) {
 	}
 	exec("INSERT INTO permissions VALUES(9,0,4)")
 	request = strings.Replace(request, `"unit_price":999`, `"unit_price":0`, 1)
-	patchOrder(orders.Update, request, 200)
+	patchOrder(orders.Update, withTestRevision(t, db, 1, request), 200)
 	var actualTotal float64
 	check(db.Table("orders").Where("id=1").Select("total_amount").Scan(&actualTotal).Error)
 	if actualTotal != 0 {
 		t.Fatal("explicit zero price did not recalculate total")
 	}
 	// A fulfilled order may still have physical buffer pieces to report.
-	exec("UPDATE order_items SET production_quantity=12,status='completed' WHERE id=1")
+	exec("UPDATE order_items SET production_quantity=12,status='delivered',delivered_quantity=10,due_date=DATE_SUB(CURDATE(),INTERVAL 1 DAY) WHERE id=1")
 	exec("INSERT INTO production_completions(corp_id,order_id,order_item_id,completion_no,business_date,qualified_quantity,billable_quantity,unit_price_snapshot,output_value,supply_mode_snapshot,currency,tax_inclusive,status,created_by,confirmed_at) VALUES(0,1,1,'WB-BUFFER',CURDATE(),10,10,20,200,'self_purchased','CNY',0,'confirmed',1,NOW())")
 	buffered := call(h.List, "", "/?search=TEST", "admin", 200)["data"].(map[string]interface{})
 	if buffered["total"] != float64(1) {
 		t.Fatal("buffer reporting task disappeared after order fulfillment")
 	}
 	row := buffered["items"].([]interface{})[0].(map[string]interface{})
-	if row["production_quantity"] != float64(12) || row["remaining_quantity"] != float64(2) || row["delivery_gap"] != float64(0) || row["status"] != "completed" {
+	if row["production_quantity"] != float64(12) || row["remaining_quantity"] != float64(2) || row["delivery_gap"] != float64(0) || row["status"] != "delivered" || row["delivery_overdue"] != false {
 		t.Fatal("buffer workbench counts incorrect", row)
 	}
+	if late := call(h.List, "", "/?view=overdue&search=TEST", "admin", 200)["data"].(map[string]interface{}); late["total"] != float64(0) {
+		t.Fatal("buffer counted as late")
+	}
+	exec("UPDATE order_items SET status='completed',delivered_quantity=6 WHERE id=1")
+	ready := call(h.List, "", "/?view=ready&search=TEST", "admin", 200)["data"].(map[string]interface{})["items"].([]interface{})[0].(map[string]interface{})
+	if ready["available_delivery"] != float64(4) || ready["delivery_gap"] != float64(4) || ready["delivery_overdue"] != true {
+		t.Fatal("undelivered confirmed quantity missing")
+	}
+	exec("UPDATE order_items SET status='delivered',delivered_quantity=10 WHERE id=1")
 	exec("UPDATE production_completions SET qualified_quantity=12 WHERE completion_no='WB-BUFFER'")
 	finished := call(h.List, "", "/?search=TEST", "admin", 200)["data"].(map[string]interface{})
 	if finished["total"] != float64(0) {

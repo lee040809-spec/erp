@@ -7,6 +7,7 @@ import DeliveryStatementDetail from "./DeliveryStatementDetail";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useAsyncResource } from "../../hooks/useAsyncResource";
 import { flowRequest, withRequestID } from "../../services/productionFlow";
+import { reportMonth, monthRange } from "./reportMonth";
 import { businessToday } from "../../utils/businessDate";
 import { financeAmount } from "./financePresentation";
 import ResponsiveTable from "../../components/ResponsiveTable";
@@ -18,6 +19,7 @@ export default function DeliveryReconciliation({
   onBusyChange?: (busy: boolean) => void;
 }) {
   const today = businessToday();
+  const month = reportMonth() || today.slice(0,7);
   const [filters, setFilters] = useState({
     start: today.slice(0, 7) + "-01",
     end: today,
@@ -189,6 +191,13 @@ export default function DeliveryReconciliation({
           <button className="erp-btn" disabled={loading || busy}>
             查询（保留已选）
           </button>
+          <button type="button" className="erp-btn" disabled={busy} onClick={() => {
+            const next = { ...filters, ...monthRange(month) };
+            setMode("deliveries");
+            setFilters(next);
+            setPage(1);
+            setQuery(next);
+          }}>按所选月查看送货（{month}，保留已选）</button>
         </form>
       )}
       {message && (

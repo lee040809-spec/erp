@@ -16,9 +16,14 @@ import React, { useMemo, useEffect, useState, useRef } from "react";
 
 import { X, Plus, Trash2 } from "lucide-react";
 import { Order, Customer, OrderItem } from "../types";
+import {
+  submissionID,
+  trackEdits,
+  withDelivery,
+} from "../features/orders/orderSubmission";
 import ProcessCell from "./ProcessCell";
 import ProcessTimelineModal from "./ProcessTimelineModal";
-import { flowRequest } from "../services/productionFlow";
+import ExistingOrderNotice from "../features/orders/ExistingOrderNotice";
 import OrderProcessDates, {
   invalidOrderProcessDates,
 } from "./OrderProcessDates";
@@ -33,6 +38,8 @@ export interface FormErrors {
 interface OrderModalProps {
   show: boolean;
   onClose: () => void;
+  onRouteSaved?: () => void;
+  duplicateNumber?: string;
   newOrder: Partial<Order>;
   setNewOrder: (order: Partial<Order>) => void;
   customers: Customer[];
@@ -71,6 +78,19 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
   const errorRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (show && Object.values(formErrors).some(Boolean)) {
+      const index = formErrors.items?.match(/^第(\d+)项/);
+      if (index && typeof document !== "undefined") {
+        const part = document.querySelector<HTMLElement>(
+          `[data-order-part="${Number(index[1]) - 1}"]`,
+        );
+        if (part) {
+          const fields = part.querySelector("details");
+          if (fields) fields.open = true;
+          part.querySelector<HTMLElement>("[data-part-error]")?.focus();
+          part.scrollIntoView?.({ block: "center" });
+          return;
+        }
+      }
       errorRef.current?.focus();
       errorRef.current?.scrollIntoView?.({ block: "center" });
     }
@@ -79,7 +99,12 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
   const close = () => {
     if (guard.confirmDiscard()) onClose();
   };
-  const updateOrder = (order: Partial<Order>) => {
+  const [manual, setManual] = useState(false);
+  const [originals] = useState(
+    () => new Map((newOrder.items || []).map((i) => [i.id, i])),
+  );
+  const updateOrder = (next: Partial<Order>) => {
+    const order = trackEdits(newOrder, next);
     guard.markChanged();
     draft.markChanged(order);
     setNewOrder(order);
@@ -100,6 +125,7 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
     setFormErrors({ ...formErrors, customer: "" });
   };
   const items = newOrder.items || [];
+  const routeSaved = useRef(false);
   const [routeItem, setRouteItem] = useState<number | null>(null);
   useEffect(() => setRouteItem(null), [show, newOrder.id]);
   const amounts = useMemo(() => calculateOrderAmounts(items), [items]);
@@ -127,12 +153,16 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
       total_amount: Number.isFinite(calculated.total)
         ? calculated.total
         : undefined,
-      items: updated.map((item, n) => ({
-        ...item,
-        total_price: Number.isFinite(calculated.itemTotals[n])
-          ? calculated.itemTotals[n]
-          : undefined,
-      })),
+      items: updated.map((item, n) =>
+        n !== index
+          ? item
+          : {
+              ...item,
+              total_price: Number.isFinite(calculated.itemTotals[n])
+                ? calculated.itemTotals[n]
+                : undefined,
+            },
+      ),
     });
   };
   const selectedCustomer = customers.find(
@@ -180,7 +210,13 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
       )
     )
       return;
-    updateOrder({ ...newOrder, items: items.filter((_, n) => n !== index) });
+    updateOrder({
+      ...newOrder,
+      items: items.filter((_, n) => n !== index),
+      removed_item_ids: item.id
+        ? [...(newOrder.removed_item_ids || []), item.id]
+        : newOrder.removed_item_ids,
+    });
   };
   if (!show) return null;
   return (
@@ -219,71 +255,68 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
           onInvalid={(e) => focusInvalidField(e.currentTarget)}
           onSubmit={(e) => {
             e.preventDefault();
-            if (
-              items.some(
-                (i) =>
-                  !Number.isInteger(i.quantity) ||
-                  i.quantity <= 0 ||
-                  !Number.isInteger(i.production_quantity ?? i.quantity) ||
-                  (i.production_quantity ?? i.quantity) < i.quantity,
+            for (const [index, item] of items.entries()) {
+              const report = (message: string) =>
+                setFormErrors({
+                  items: `第${index + 1}项 · ${item.part_name || "零件"} · ${message}`,
+                });
+              const production = item.production_quantity ?? item.quantity;
+              if (
+                !Number.isInteger(item.quantity) ||
+                item.quantity <= 0 ||
+                !Number.isInteger(production) ||
+                production < item.quantity
               )
-            ) {
-              setFormErrors({
-                ...formErrors,
-                items: "订单数量须为正整数，投产数量须为不小于订单数量的整数",
-              });
-              return;
+                return report(
+                  "订单数量须为正整数，投产数量须为不小于订单数量的整数",
+                );
+              if (
+                invalidDeliveryPlan(
+                  item.delivery_plan || [],
+                  item.quantity,
+                  production,
+                  item.due_date || "",
+                  item.start_date || newOrder.start_date,
+                )
+              )
+                return report("请核对分批名称、数量合计和交期范围");
+              const steps = item.processes || [];
+              if (
+                steps.some((s) => !s.name.trim() || s.name.trim().length > 100)
+              )
+                return report("工序名称须填写，最多100个字");
+              if (steps.filter((s) => s.name.trim() === "送货").length > 1)
+                return report("送货工序重复，请保留末尾的送货节点");
+              if (invalidOrderProcessDates(steps))
+                return report("计划结束不能早于计划开始，不确定的日期可留空");
             }
             if (!hidePriceFields && amounts.error) {
-              setFormErrors({ ...formErrors, items: amounts.error });
+              setFormErrors({ items: amounts.error });
               return;
             }
             if (
-              items.some((i) =>
-                invalidDeliveryPlan(
-                  i.delivery_plan || [],
-                  i.quantity,
-                  i.production_quantity || i.quantity,
-                  i.due_date || "",
-                  i.start_date || newOrder.start_date,
-                ),
+              !hidePriceFields &&
+              items.some(
+                (i) =>
+                  i.id &&
+                  (originals.get(i.id)?.unit_price || 0) > 0 &&
+                  i.unit_price !== originals.get(i.id)?.unit_price,
+              ) &&
+              !window.confirm(
+                "修改已有单价将影响后续送货对账，已确认的历史金额保留。确定继续吗？",
               )
-            ) {
-              setFormErrors({
-                ...formErrors,
-                items: "请核对各批交货/投产数量合计和交期",
-              });
+            )
               return;
-            }
-            if (
-              items.some((item) =>
-                (item.processes || []).some(
-                  (step) => !step.name.trim() || step.name.trim().length > 100,
-                ),
-              )
-            ) {
-              setFormErrors({
-                ...formErrors,
-                items: "工序名称须填写，最多100个字",
-              });
-              return;
-            }
-            if (
-              items.some((i) => invalidOrderProcessDates(i.processes || []))
-            ) {
-              setFormErrors({
-                ...formErrors,
-                items:
-                  "工序计划结束日期不能早于计划开始日期；不确定的日期可留空",
-              });
-              return;
-            }
             void onSubmit(e, draft.captureSubmission());
           }}
           className="min-h-0 flex flex-col"
         >
           <fieldset disabled={isSaving} className="contents">
             <div className="erp-order-dialog-body overflow-y-auto">
+              {!!p.duplicateNumber &&
+                p.duplicateNumber === newOrder.order_number?.trim() && (
+                  <ExistingOrderNotice number={p.duplicateNumber} />
+                )}
               {draft.available && (
                 <aside className="erp-card p-3 bg-blue-50">
                   <p>
@@ -296,7 +329,12 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
                       const saved = draft.restore();
                       if (saved) {
                         guard.markChanged();
-                        setNewOrder(saved);
+                        setManual(!!saved.order_number);
+                        setNewOrder(
+                          saved.id || saved.request_id
+                            ? saved
+                            : { ...saved, request_id: submissionID() },
+                        );
                         setCustomerSearch("");
                       }
                     }}
@@ -322,7 +360,11 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
                         "复制为新订单，只带客户、零件、报价和工艺，不复制实际加工、交货、费用及图纸。继续吗？",
                       )
                     ) {
-                      updateOrder(copyOrder(newOrder));
+                      setManual(false);
+                      updateOrder({
+                        ...copyOrder(newOrder),
+                        request_id: submissionID(),
+                      });
                       setCustomerSearch("");
                     }
                   }}
@@ -456,11 +498,34 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
                       <option value="high">紧急</option>
                     </select>
                   </label>
-                  <label className="erp-label erp-order-header-number">
-                    订单号
+                  <div className="erp-label erp-order-header-number">
+                    {newOrder.id ? (
+                      "订单号"
+                    ) : (
+                      <label className="flex gap-1 items-center">
+                        <input
+                          type="checkbox"
+                          checked={manual}
+                          onChange={(e) => {
+                            setManual(e.target.checked);
+                            if (!e.target.checked)
+                              updateOrder({ ...newOrder, order_number: "" });
+                          }}
+                        />
+                        手工编号
+                      </label>
+                    )}
                     <input
                       className="erp-input"
-                      placeholder="留空自动生成"
+                      aria-label="订单号"
+                      required={!!newOrder.id || manual}
+                      pattern=".*\S.*"
+                      disabled={!newOrder.id && !manual}
+                      placeholder={
+                        newOrder.id || manual
+                          ? "请输入订单号"
+                          : "保存时自动编号"
+                      }
                       value={newOrder.order_number || ""}
                       onChange={(e) =>
                         updateOrder({
@@ -469,7 +534,7 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
                         })
                       }
                     />
-                  </label>
+                  </div>
                   <details className="col-span-full">
                     <summary className="text-sm cursor-pointer text-slate-500">
                       订单名称与备注（选填）
@@ -540,11 +605,25 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
               )}
               {items.map((item, index) => (
                 <section
-                  key={item.id || index}
+                  data-order-part={index}
+                  key={item.id || "new-" + index}
                   className="erp-card erp-order-part-card"
                 >
                   <div className="flex justify-between items-center">
                     <span className="text-sm font-semibold text-slate-600">
+                      {item.id &&
+                        originals.get(item.id)?.status === "delivered" &&
+                        item.quantity >
+                          (originals.get(item.id)?.quantity || 0) && (
+                          <span className="text-amber-700 mr-2">
+                            已交 {item.delivered_quantity || 0} 件，追加后还需交{" "}
+                            {Math.max(
+                              0,
+                              item.quantity - (item.delivered_quantity || 0),
+                            )}{" "}
+                            件
+                          </span>
+                        )}
                       零件 {index + 1} {item.part_name && `· ${item.part_name}`}
                     </span>
                     <div className="flex gap-2 items-center">
@@ -593,6 +672,16 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
                       </button>
                     </div>
                   </div>
+                  {formErrors.items?.startsWith(`第${index + 1}项`) && (
+                    <p
+                      data-part-error
+                      role="alert"
+                      tabIndex={-1}
+                      className="text-rose-700 text-sm"
+                    >
+                      {formErrors.items}
+                    </p>
+                  )}
                   <details open className="erp-order-part-fields">
                     <summary className="cursor-pointer text-xs text-slate-500 py-2">
                       数量 {item.quantity || 0}
@@ -688,7 +777,14 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
                       <div className="erp-order-item-process">
                         <span className="erp-label">工序流程</span>
                         <ProcessCell
-                          processes={item.processes || []}
+                          autoDelivery
+                          processes={
+                            (item.processes || []).filter(
+                              (p) => p.name.trim() === "送货",
+                            ).length > 1
+                              ? item.processes!
+                              : withDelivery(item.processes)
+                          }
                           onUpdate={(processes) =>
                             itemUpdate(index, { processes })
                           }
@@ -696,7 +792,17 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
                           routeOnly={!!item.id}
                           onManageProcessed={
                             item.id && !isSaving
-                              ? () => setRouteItem(index)
+                              ? () => {
+                                  if (guard.hasChanges()) {
+                                    setFormErrors({
+                                      items:
+                                        "工艺变更会单独保存，请先保存当前订单修改，再打开已加工工序。",
+                                    });
+                                    return;
+                                  }
+                                  routeSaved.current = false;
+                                  setRouteItem(index);
+                                }
                               : undefined
                           }
                         />
@@ -944,21 +1050,15 @@ const OrderModal: React.FC<OrderModalProps> = (p) => {
           partName={items[routeItem].part_name}
           orderNumber={newOrder.order_number}
           initialMode="route"
-          onClose={() => setRouteItem(null)}
+          onClose={() => {
+            setRouteItem(null);
+            // This dialog commits independently. Re-open from the refreshed list
+            // rather than attaching a new revision to an old form.
+            if (routeSaved.current) onClose();
+          }}
           onChanged={async () => {
-            const current = items[routeItem];
-            const data = await flowRequest<{
-              processes: NonNullable<OrderItem["processes"]>;
-            }>("/production/items/" + current.id + "/timeline");
-            const fees = new Map(
-              (current.processes || []).map((p) => [p.id, p.outsourcing_fee]),
-            );
-            itemUpdate(routeItem, {
-              processes: data.processes.map((p) => ({
-                ...p,
-                outsourcing_fee: fees.get(p.id) || 0,
-              })),
-            });
+            routeSaved.current = true;
+            p.onRouteSaved?.();
           }}
         />
       )}

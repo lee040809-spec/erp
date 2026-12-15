@@ -76,6 +76,7 @@ func (h *OrderHandler) List(c *gin.Context) {
 }
 
 type CreateOrderRequest struct {
+	RequestID         string                   `json:"request_id"`
 	CustomerID        *int64                   `json:"customer_id"`
 	CustomerName      *string                  `json:"customer_name"`
 	CustomerShortName *string                  `json:"customer_short_name"`
@@ -188,24 +189,13 @@ func (h *OrderHandler) Create(c *gin.Context) {
 	}
 
 	if req.CustomerID == nil || req.StartDate == "" || req.DueDate == "" {
-		c.JSON(400, gin.H{"error": "Missing customer_id, start_date or due_date"})
+		c.JSON(400, gin.H{"error": "请填写客户、订单日期和客户交期"})
 		return
 	}
 
 	if len(req.Items) == 0 {
 		c.JSON(400, gin.H{"error": "订单必须包含至少一个零件"})
 		return
-	}
-
-	for i, item := range req.Items {
-		if item.PartName == "" {
-			c.JSON(400, gin.H{"error": fmt.Sprintf("零件名称不能为空 (第 %d 行)", i+1)})
-			return
-		}
-		if item.SupplyMode != "" && item.SupplyMode != "self_purchased" && item.SupplyMode != "customer_supplied" {
-			c.JSON(400, gin.H{"error": fmt.Sprintf("材料来源无效 (第 %d 行)", i+1)})
-			return
-		}
 	}
 
 	orderNumber := strings.TrimSpace(req.OrderNumber)
@@ -222,84 +212,13 @@ func (h *OrderHandler) Create(c *gin.Context) {
 		StartDate:         parseDate(req.StartDate),
 		DueDate:           parseDate(req.DueDate),
 		Notes:             req.Notes,
-		TotalAmount:       req.TotalAmount,
 	}
 
-	// 转换请求结构体为models
-	items := make([]models.OrderItem, len(req.Items))
-	for i, reqItem := range req.Items {
-		if reqItem.SupplyMode == "" {
-			reqItem.SupplyMode = "self_purchased"
-		}
-		if reqItem.Currency == "" {
-			reqItem.Currency = "CNY"
-		}
-		// 转换工序
-		processes := make([]models.OrderProcess, len(reqItem.Processes))
-		for j, p := range reqItem.Processes {
-			var processID, orderItemID int64
-			if p.ID != nil {
-				processID = *p.ID
-			}
-			if p.OrderItemID != nil {
-				orderItemID = *p.OrderItemID
-			}
-			plannedStart, plannedEnd, planErr := p.planDates()
-			if planErr != nil {
-				c.JSON(400, gin.H{"error": fmt.Sprintf("第%d项零件的%s：%s", i+1, p.Name, planErr.Error())})
-				return
-			}
-			processes[j] = models.OrderProcess{
-				ID:             processID,
-				OrderItemID:    orderItemID,
-				Name:           p.Name,
-				IsOutsourced:   p.IsOutsourced,
-				OutsourcingFee: p.OutsourcingFee,
-				CuttingSpec:    p.CuttingSpec,
-				Status:         p.Status,
-				PlannedStartAt: plannedStart,
-				PlannedEndAt:   plannedEnd,
-			}
-		}
-		var itemID, orderID int64
-		if reqItem.ID != nil {
-			itemID = *reqItem.ID
-		}
-		if reqItem.OrderID != nil {
-			orderID = *reqItem.OrderID
-		}
-		items[i] = models.OrderItem{
-			ID:                  itemID,
-			OrderID:             orderID,
-			PartName:            reqItem.PartName,
-			PartNumber:          reqItem.PartNumber,
-			ProductionQuantity:  reqItem.ProductionQuantity,
-			Quantity:            reqItem.Quantity,
-			ScrapQuantity:       reqItem.ScrapQuantity,
-			UnitPrice:           floatValue(reqItem.UnitPrice),
-			TotalPrice:          reqItem.TotalPrice,
-			Status:              reqItem.Status,
-			DrawingData:         reqItem.DrawingData,
-			DrawingIDs:          reqItem.DrawingIDs,
-			DrawingChangeReason: reqItem.DrawingChangeReason,
-			Notes:               reqItem.Notes,
-			StartDate:           parseDate(reqItem.StartDate),
-			DueDate:             parseDate(reqItem.DueDate),
-			DeliveredQty:        intPtr(reqItem.DeliveredQty),
-			ToolCost:            reqItem.ToolCost,
-			FixtureCost:         reqItem.FixtureCost,
-			MaterialCost:        reqItem.MaterialCost,
-			OtherCost:           reqItem.OtherCost,
-			SupplyMode:          reqItem.SupplyMode,
-			Currency:            reqItem.Currency,
-			TaxInclusive:        reqItem.TaxInclusive != nil && *reqItem.TaxInclusive,
-			ItemNotes:           reqItem.ItemNotes,
-			CompletionDate:      parseDate(reqItem.CompletionDate),
-			Processes:           processes,
-			DeliveryPlan:        reqItem.DeliveryPlan,
-		}
+	items, err := orderRequestItems(req.Items, true)
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
 	}
-
 	if !hasModuleAccess(h.db, c, "orders") {
 		for i := range items {
 			items[i].UnitPrice = 0
@@ -310,31 +229,18 @@ func (h *OrderHandler) Create(c *gin.Context) {
 			}
 		}
 	}
-	// A duplicate is detected before the repository starts inserting order items.
-	// Only automatic numbers may be retried. A manual number must be corrected by the user.
-	for attempt := 0; attempt < 5; attempt++ {
-		if orderNumber == "" {
-			number, err := h.orderNumSvc.Generate(order.CorpID)
-			if err != nil {
-				orderMutationError(c, err)
-				return
-			}
-			order.OrderNumber = number
-		}
-		id, err := h.repo.Create(order, items, middleware.GetUserID(c))
-		if err == nil {
-			c.JSON(200, gin.H{"id": id})
-			return
-		}
-		if orderNumber != "" || !errors.Is(err, repository.ErrDuplicateOrderNumber) {
-			orderMutationError(c, err)
-			return
-		}
+	id, err := h.submitOrder(req, order, items, middleware.GetUserID(c))
+	if err != nil {
+		orderMutationError(c, err)
+		return
 	}
-	c.JSON(409, gin.H{"error": "订单自动编号繁忙，请重新保存"})
+	c.JSON(200, gin.H{"id": id, "order_number": order.OrderNumber})
 }
 
 type UpdateOrderRequest struct {
+	EditToken         string                   `json:"edit_token"`
+	Removed           []int64                  `json:"removed_item_ids"`
+	Unchanged         []int64                  `json:"unchanged_item_ids"`
 	CustomerID        *int64                   `json:"customer_id"`
 	CustomerName      *string                  `json:"customer_name"`
 	CustomerShortName *string                  `json:"customer_short_name"`
@@ -356,27 +262,23 @@ func (h *OrderHandler) Update(c *gin.Context) {
 	}
 	id, _ := strconv.ParseInt(c.Param("id"), 10, 64)
 	corpID := middleware.GetCorpID(c)
-	if _, err := h.repo.GetByIDForCorp(id, corpID); err != nil {
-		c.JSON(404, gin.H{"error": "订单不存在"})
-		return
-	}
 
 	var req UpdateOrderRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
-	for i, item := range req.Items {
-		if item.SupplyMode != "" && item.SupplyMode != "self_purchased" && item.SupplyMode != "customer_supplied" {
-			c.JSON(400, gin.H{"error": fmt.Sprintf("材料来源无效 (第 %d 行)", i+1)})
-			return
-		}
+	if req.EditToken == "" {
+		orderMutationError(c, repository.ErrOrderConflict)
+		return
+	}
+	if len(req.Items)+len(req.Unchanged) == 0 {
+		orderMutationError(c, repository.ErrOrderDetail)
+		return
 	}
 
-	fmt.Printf("[Order Update] Received order_number: %s\n", req.OrderNumber)
-
 	if req.StartDate == "" || req.DueDate == "" {
-		c.JSON(400, gin.H{"error": "start_date and due_date cannot be empty"})
+		c.JSON(400, gin.H{"error": "请填写订单日期和客户交期"})
 		return
 	}
 
@@ -393,78 +295,14 @@ func (h *OrderHandler) Update(c *gin.Context) {
 		StartDate:         parseDate(req.StartDate),
 		DueDate:           parseDate(req.DueDate),
 		Notes:             req.Notes,
-		TotalAmount:       req.TotalAmount,
 	}
 
-	// 转换请求结构体为models
-	items := make([]models.OrderItem, len(req.Items))
-	for i, reqItem := range req.Items {
-		// 转换工序
-		processes := make([]models.OrderProcess, len(reqItem.Processes))
-		for j, p := range reqItem.Processes {
-			var processID, orderItemID int64
-			if p.ID != nil {
-				processID = *p.ID
-			}
-			if p.OrderItemID != nil {
-				orderItemID = *p.OrderItemID
-			}
-			plannedStart, plannedEnd, planErr := p.planDates()
-			if planErr != nil {
-				c.JSON(400, gin.H{"error": fmt.Sprintf("第%d项零件的%s：%s", i+1, p.Name, planErr.Error())})
-				return
-			}
-			processes[j] = models.OrderProcess{
-				ID:             processID,
-				OrderItemID:    orderItemID,
-				Name:           p.Name,
-				IsOutsourced:   p.IsOutsourced,
-				OutsourcingFee: p.OutsourcingFee,
-				CuttingSpec:    p.CuttingSpec,
-				Status:         p.Status,
-				PlannedStartAt: plannedStart,
-				PlannedEndAt:   plannedEnd,
-			}
-		}
-		var itemID, orderID int64
-		if reqItem.ID != nil {
-			itemID = *reqItem.ID
-		}
-		if reqItem.OrderID != nil {
-			orderID = *reqItem.OrderID
-		}
-		items[i] = models.OrderItem{
-			ID:                  itemID,
-			OrderID:             orderID,
-			PartName:            reqItem.PartName,
-			PartNumber:          reqItem.PartNumber,
-			ProductionQuantity:  reqItem.ProductionQuantity,
-			Quantity:            reqItem.Quantity,
-			ScrapQuantity:       reqItem.ScrapQuantity,
-			UnitPrice:           floatValue(reqItem.UnitPrice),
-			TotalPrice:          reqItem.TotalPrice,
-			Status:              reqItem.Status,
-			DrawingData:         reqItem.DrawingData,
-			DrawingIDs:          reqItem.DrawingIDs,
-			DrawingChangeReason: reqItem.DrawingChangeReason,
-			Notes:               reqItem.Notes,
-			StartDate:           parseDate(reqItem.StartDate),
-			DueDate:             parseDate(reqItem.DueDate),
-			DeliveredQty:        intPtr(reqItem.DeliveredQty),
-			ToolCost:            reqItem.ToolCost,
-			FixtureCost:         reqItem.FixtureCost,
-			MaterialCost:        reqItem.MaterialCost,
-			OtherCost:           reqItem.OtherCost,
-			SupplyMode:          reqItem.SupplyMode,
-			Currency:            reqItem.Currency,
-			TaxInclusive:        reqItem.TaxInclusive != nil && *reqItem.TaxInclusive,
-			ItemNotes:           reqItem.ItemNotes,
-			CompletionDate:      parseDate(reqItem.CompletionDate),
-			Processes:           processes,
-			DeliveryPlan:        reqItem.DeliveryPlan,
-		}
+	items, err := orderRequestItems(req.Items, false)
+	if err != nil {
+		c.JSON(400, gin.H{"error": err.Error()})
+		return
 	}
-
+	canPrice := hasModuleAccess(h.db, c, "orders")
 	taxFlags := map[int64]bool{}
 	priceFlags := map[int64]bool{}
 	planFlags := map[int64]bool{}
@@ -475,9 +313,10 @@ func (h *OrderHandler) Update(c *gin.Context) {
 			}
 		}
 		taxFlags[items[i].ID] = item.TaxInclusive != nil
-		priceFlags[items[i].ID] = item.UnitPrice != nil && hasModuleAccess(h.db, c, "orders")
+		priceFlags[items[i].ID] = item.UnitPrice != nil && canPrice
 	}
-	if err := h.repo.Update(order, items, repository.OrderUpdateOptions{ActorID: middleware.GetUserID(c), ProcessPlansProvided: planFlags, TaxProvided: taxFlags, UnitPriceProvided: priceFlags, ProtectAmounts: !hasModuleAccess(h.db, c, "orders")}); err != nil {
+	defer lockWriter(corpID)()
+	if err := h.repo.Update(order, items, repository.OrderUpdateOptions{Verify: true, EditToken: req.EditToken, Removed: req.Removed, Unchanged: req.Unchanged, ActorID: middleware.GetUserID(c), ProcessPlansProvided: planFlags, TaxProvided: taxFlags, UnitPriceProvided: priceFlags, ProtectAmounts: !canPrice}); err != nil {
 		orderMutationError(c, err)
 		return
 	}
@@ -498,8 +337,18 @@ func (h *OrderHandler) Delete(c *gin.Context) {
 }
 
 func orderMutationError(c *gin.Context, err error) {
-	if errors.Is(err, repository.ErrDuplicateOrderNumber) {
+	if errors.Is(err, repository.ErrOrderConflict) || errors.Is(err, repository.ErrOrderDetail) || errors.Is(err, repository.ErrOrderAttachment) || errors.Is(err, repository.ErrPostedExpansion) || errors.Is(err, errSubmission) || errors.Is(err, errReceipt) {
 		c.JSON(409, gin.H{"error": err.Error()})
+		return
+	}
+	for _, prefix := range []string{"已有分批", "零件已有", "零件下单日期", "投产数量", "零件总金额", "订单总金额", "零件数量或单价", "交货批次", "交货计划", "下料尺寸", "批次", "订单日期", "订单第", "订单单价", "零件交期", "工序计划", "送货节点", "送货日期", "工序名称", "新增工序", "同一工序", "已启用数量", "不能删除", "调整后的末道", "工序不属于", "无法变更", "工序已有"} {
+		if strings.HasPrefix(err.Error(), prefix) {
+			c.JSON(400, gin.H{"error": err.Error()})
+			return
+		}
+	}
+	if errors.Is(err, repository.ErrDuplicateOrderNumber) {
+		c.JSON(409, gin.H{"error": err.Error(), "code": "duplicate_order_number"})
 		return
 	}
 	if errors.Is(err, repository.ErrEmptyOrderNumber) {

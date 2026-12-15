@@ -12,6 +12,14 @@ func GuardRoute(tx *gorm.DB, corp, item int64, incoming []models.OrderProcess, a
 	return guardRouteChange(tx, corp, item, incoming, archive)
 }
 func GuardQuantities(tx *gorm.DB, corp, item int64, ordered, production int) error {
+	return guardQuantities(tx, corp, item, ordered, production, nil)
+}
+
+func GuardOrderItem(tx *gorm.DB, it models.OrderItem) error {
+	return guardQuantities(tx, it.CorpID, it.ID, it.Quantity, it.ProductionQuantity, &it)
+}
+
+func guardQuantities(tx *gorm.DB, corp, item int64, ordered, production int, dates *models.OrderItem) error {
 	var processIDs []int64
 	if e := tx.Model(&models.OutsourcingOrderLine{}).Where("corp_id=? AND order_item_id=?", corp, item).Distinct("order_process_id").Pluck("order_process_id", &processIDs).Error; e != nil {
 		return e
@@ -35,6 +43,11 @@ func GuardQuantities(tx *gorm.DB, corp, item int64, ordered, production int) err
 			return errors.New("已有分批交货计划，订单/投产数量须与批次数量合计一致，请先调整批次计划")
 		}
 	}
+	if dates != nil {
+		if err := checkBatchDates(*dates, plans); err != nil {
+			return err
+		}
+	}
 	var started int
 	if err := tx.Model(&models.ProcessQuantity{}).Where("corp_id=? AND order_item_id=?", corp, item).Select("COALESCE(MAX(started_quantity),0)").Scan(&started).Error; err != nil {
 		return err
@@ -45,11 +58,7 @@ func GuardQuantities(tx *gorm.DB, corp, item int64, ordered, production int) err
 	return nil
 }
 
-func GuardDates(tx *gorm.DB, item models.OrderItem) error {
-	var plans []models.DeliveryBatch
-	if e := tx.Where("corp_id=? AND order_item_id=?", item.CorpID, item.ID).Find(&plans).Error; e != nil {
-		return e
-	}
+func checkBatchDates(item models.OrderItem, plans []models.DeliveryBatch) error {
 	for _, b := range plans {
 		day := b.DueDate.Format("2006-01-02")
 		if item.DueDate == nil || day > item.DueDate.Format("2006-01-02") || item.StartDate != nil && day < item.StartDate.Format("2006-01-02") {

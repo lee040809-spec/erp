@@ -29,6 +29,8 @@ export interface OrderProcess {
     actual_end_at?: string | null;
 }
 export interface OrderItem {
+    delivery_overdue?: boolean;
+    delivery_review?: boolean;
  delivery_plan?: import("./types/productionFlow").DeliveryPlan[];
  delivery_batches?: import("./types/productionFlow").DeliveryBatch[];
  flow_tracking?: boolean;
@@ -72,6 +74,10 @@ export interface OrderItem {
     item_notes?: string;
 }
 export interface Order {
+    edit_token?: string;
+    request_id?: string;
+    removed_item_ids?: number[];
+    unchanged_item_ids?: number[];
     id?: number;
     corp_id?: number;
     customer_id?: number;
@@ -115,6 +121,7 @@ export interface Reconciliation {
     delivered_amount: number;
 }
 export interface MonthlyFinanceSummary {
+    unpriced_items?: number;
  pending_pricing_count?:number;
  pending_pricing_quantity?:string;
     order_amount?: string;
@@ -177,6 +184,7 @@ export interface CompletionListResponse {
     billable_remaining: number;
     reserve_quantity: number;
     delivery_gap: number;
+    qualification_gap?: number;
     ordered_quantity: number;
     confirmed_quantity: number;
     remaining_quantity: number;

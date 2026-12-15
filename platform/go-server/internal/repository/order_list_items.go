@@ -45,7 +45,7 @@ func loadOrderListItems(db *gorm.DB, corp int64, orders []int64) ([]models.Order
 		item.QualifiedQuantity = row.ListQualified
 		item.BillableQuantity = row.ListBillable
 		item.ReserveQuantity = row.ListQualified - row.ListBillable
-		item.DeliveryGap = max(0, float64(item.Quantity)-row.ListQualified)
+		item.DeliveryGap = max(0, float64(item.Quantity-deliveredCount(item)))
 		item.DeliveryDate = row.ListDeliveryDate
 		if item.ProductionQuantity == 0 {
 			item.ProductionQuantity = item.Quantity

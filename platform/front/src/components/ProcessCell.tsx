@@ -11,10 +11,11 @@ interface ProcessCellProps {
     hideCostFields?: boolean;
     routeOnly?: boolean;
     inline?: boolean;
+    autoDelivery?: boolean;
     allowProcessedChanges?: boolean;
     onManageProcessed?: () => void;
 }
-const ProcessCell: React.FC<ProcessCellProps> = ({ processes, onUpdate, hideCostFields = false, routeOnly = false, inline = false, allowProcessedChanges = false, onManageProcessed }) => {
+const ProcessCell: React.FC<ProcessCellProps> = ({ processes, autoDelivery = false, onUpdate, hideCostFields = false, routeOnly = false, inline = false, allowProcessedChanges = false, onManageProcessed }) => {
     const [isOpen, setIsOpen] = useState(false);
     const [manualInput, setManualInput] = useState('');
     const [editingIndex, setEditingIndex] = useState<number | null>(null);
@@ -24,7 +25,7 @@ const ProcessCell: React.FC<ProcessCellProps> = ({ processes, onUpdate, hideCost
         if (!name.trim())
             return;
         // 送货工序只能有一个
-        if (name === '送货' && processes.some(p => p.name === '送货')) {
+        if (name.trim() === '送货' && processes.some(p => p.name === '送货')) {
             return;
         }
         // 新增工序时不传 id，让后端自动生成
@@ -69,7 +70,8 @@ const ProcessCell: React.FC<ProcessCellProps> = ({ processes, onUpdate, hideCost
             </div>
 
             <div className="flex flex-wrap gap-2">
-              {PROCESS_OPTIONS.map(opt => {
+              {autoDelivery && <span className="text-xs text-slate-500 self-center">末尾自动保留送货，日期按实际交货登记</span>}
+              {PROCESS_OPTIONS.filter(opt => !autoDelivery || opt !== '送货').map(opt => {
                 const isDisabled = opt === '送货' && hasDelivery;
                 return (<button key={opt} type="button" onClick={() => addProcess(opt)} disabled={isDisabled} className={`px-3 py-1.5 rounded text-sm font-bold transition-all hover:scale-105 ${isDisabled ? 'opacity-50 cursor-not-allowed' : ''} ${PROCESS_COLORS[opt] || 'bg-zinc-100 text-zinc-600'}`}>
                     + {opt} {opt === '送货' && hasDelivery ? '(已添加)' : ''}
@@ -91,7 +93,7 @@ const ProcessCell: React.FC<ProcessCellProps> = ({ processes, onUpdate, hideCost
             <p className="text-xs text-slate-500 leading-5">选择常用工序或自定义名称可新增；“修改工序”可调整名称、计划与内制/外协安排。{allowProcessedChanges ? "加工中、已完成工序也可删除，保存后归档并保留历史；状态仍由实际报工计算。" : "已有加工记录的工序请通过下方专项入口，或在工艺窗口勾选允许修改 / 删除已加工工序。"}修改后请点击保存。</p>
             {onManageProcessed && <button type="button" className="erp-btn text-blue-600" onClick={()=>{setIsOpen(false);onManageProcessed();}}>修改 / 删除已加工工序</button>}
             <div className="space-y-2 pr-1">
-              {processes.map((p, idx) => (<div key={p.id || `new-${idx}`} className="flex flex-wrap items-center gap-2 bg-zinc-50 p-3 rounded-lg border border-zinc-100">
+              {processes.map((p, idx) => autoDelivery && p.name === '送货' && idx === processes.length-1 ? <div key="delivery" className="px-3 text-sm text-slate-500">{idx+1} · 送货（自动保留）</div> : (<div key={p.id || `new-${idx}`} className="flex flex-wrap items-center gap-2 bg-zinc-50 p-3 rounded-lg border border-zinc-100">
                   <span className="text-xs text-slate-400">{idx + 1}</span><input aria-label={`工序${idx + 1}名称`} value={p.name} maxLength={100} onChange={e => onUpdate(processes.map((step,n) => n === idx ? {...step,name:e.target.value} : step))} className="erp-input w-36 font-semibold"/>
                   <label className="flex items-center gap-2 cursor-pointer bg-white px-2 py-1 rounded border border-zinc-200">
                     <input type="checkbox" checked={p.is_outsourced} disabled={!allowProcessedChanges && (!!p.actual_start_at || !!p.actual_end_at || p.status !== "pending")} onChange={e => {
@@ -120,7 +122,7 @@ const ProcessCell: React.FC<ProcessCellProps> = ({ processes, onUpdate, hideCost
                     <option value="completed">已完成</option>
                   </select>
                   <button type="button" className="erp-btn py-1 min-h-8" aria-label={`上移工序${idx + 1}`} disabled={idx === 0} onClick={() => move(idx,-1)}><ArrowUp size={14}/></button>
-                  <button type="button" className="erp-btn py-1 min-h-8" aria-label={`下移工序${idx + 1}`} disabled={idx === processes.length - 1} onClick={() => move(idx,1)}><ArrowDown size={14}/></button>
+                  <button type="button" className="erp-btn py-1 min-h-8" aria-label={`下移工序${idx + 1}`} disabled={idx >= processes.length - (autoDelivery ? 2 : 1)} onClick={() => move(idx,1)}><ArrowDown size={14}/></button>
                   <button type="button" aria-label={`修改工序${idx + 1}`} className="erp-btn text-blue-600 py-1 min-h-8" onClick={()=>setEditingIndex(editingIndex===idx?null:idx)}>修改工序</button>
                   <button type="button" aria-label={`删除工序${idx + 1}`} title={allowProcessedChanges ? "从当前工艺移除并保留历史记录，保存后生效" : p.actual_start_at || p.actual_end_at || p.status !== "pending" ? "请先勾选允许修改 / 删除已加工工序" : "删除此工序及其计划安排，保存后生效"} disabled={!allowProcessedChanges && (!!p.actual_start_at || !!p.actual_end_at || p.status !== "pending")} onClick={() => {
                     setEditingIndex(null);

@@ -14,7 +14,7 @@ func protectDeliveryProcesses(tx *gorm.DB, item *models.OrderItem) error {
 			return err
 		}
 		if stored.DeliveredQty != nil {
-			if *stored.DeliveredQty >= stored.Quantity {
+			if *stored.DeliveredQty >= item.Quantity {
 				status = models.ProcessStatusCompleted
 			}
 		} else {
@@ -34,4 +34,8 @@ func protectDeliveryProcesses(tx *gorm.DB, item *models.OrderItem) error {
 		}
 	}
 	return nil
+}
+
+func deliveryComplete(old models.OrderItem, quantity int) bool {
+	return quantity > 0 && (deliveredCount(old) >= quantity || old.Status == models.OrderStatusDelivered && old.DeliveredQty == nil && old.Quantity == quantity)
 }

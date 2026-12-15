@@ -54,10 +54,11 @@ func (h *ProductionFinanceHandler) ListCompletions(c *gin.Context) {
 	corpID := middleware.GetCorpID(c)
 	var item struct {
 		Quantity           int
+		Delivered          int
 		ProductionQuantity int
 		ScrapQuantity      int
 	}
-	if err := h.db.Table("order_items").Select("quantity, COALESCE(NULLIF(production_quantity,0),quantity) AS production_quantity, COALESCE(scrap_quantity,0) AS scrap_quantity").Where("id = ? AND corp_id = ?", itemID, corpID).Take(&item).Error; err != nil {
+	if err := h.db.Table("order_items").Select("quantity,COALESCE(delivered_quantity,0) delivered, COALESCE(NULLIF(production_quantity,0),quantity) AS production_quantity, COALESCE(scrap_quantity,0) AS scrap_quantity").Where("id = ? AND corp_id = ?", itemID, corpID).Take(&item).Error; err != nil {
 		response.ErrorWithCode(c, http.StatusNotFound, response.CodeNotFound, "零件不存在")
 		return
 	}
@@ -88,7 +89,7 @@ func (h *ProductionFinanceHandler) ListCompletions(c *gin.Context) {
 	if !canViewOrderAmounts(h.db, c) {
 		records = withoutAmounts(records)
 	}
-	response.Success(c, gin.H{"page": page, "page_size": size, "has_more": more, "records": records, "ordered_quantity": item.Quantity, "confirmed_quantity": confirmed, "remaining_quantity": remaining, "production_quantity": item.ProductionQuantity, "scrap_quantity": item.ScrapQuantity, "billable_quantity": billed, "reserve_quantity": confirmed - billed, "delivery_gap": max(0, float64(item.Quantity)-confirmed), "billable_remaining": max(0, float64(item.Quantity)-billed)})
+	response.Success(c, gin.H{"page": page, "page_size": size, "has_more": more, "records": records, "ordered_quantity": item.Quantity, "confirmed_quantity": confirmed, "remaining_quantity": remaining, "production_quantity": item.ProductionQuantity, "scrap_quantity": item.ScrapQuantity, "billable_quantity": billed, "reserve_quantity": confirmed - billed, "delivery_gap": max(0, item.Quantity-item.Delivered), "qualification_gap": max(0, float64(item.Quantity)-confirmed), "billable_remaining": max(0, float64(item.Quantity)-billed)})
 }
 
 func (h *ProductionFinanceHandler) CreateCompletion(c *gin.Context) {

@@ -23,7 +23,7 @@ export default function FinanceReadiness({
       </p>
       <ul className="mt-2 flex flex-wrap gap-x-6 gap-y-1">
         <li>
-          本月待补价：{row?.pending_pricing_count || 0} 批
+          本月已合格待补价：{row?.pending_pricing_count || 0} 批
           {row?.pending_pricing_count
             ? `（${row.pending_pricing_quantity} 件，尚未计产值）`
             : ""}

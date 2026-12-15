@@ -293,6 +293,7 @@ func main() {
 		// 财务
 		api.GET("/finance/reconciliation", financeHandler.GetReconciliation)
 		api.GET("/finance/summary", productionFinanceHandler.GetSummary)
+		api.GET("/finance/unpriced-items", productionFinanceHandler.UnpricedItems)
 		api.GET("/finance/access", productionFinanceHandler.GetFinanceAccess)
 		api.GET("/finance/history", productionFinanceHandler.PreviewHistory)
 		api.POST("/finance/history", productionFinanceHandler.ImportHistory)

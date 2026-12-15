@@ -100,7 +100,7 @@ const CompletionModal: React.FC<CompletionModalProps> = ({ item, onClose, onSucc
               <div className="bg-amber-50 border border-amber-200 p-3"><p className="text-xs text-amber-700">待报工数量</p><p className="text-xl font-bold text-amber-700 mt-1">{info?.remaining_quantity ?? item.quantity}</p></div>
             </div>
 
-            <div className="bg-slate-50 rounded-xl p-3 text-xs text-slate-500 leading-6">投产 {info?.production_quantity} · 报废 {info?.scrap_quantity} · 备用 {info?.reserve_quantity}<br />交付缺口 {info?.delivery_gap} · 剩余可计产值数量 {info?.billable_remaining}</div>
+            <div className="bg-slate-50 rounded-xl p-3 text-xs text-slate-500 leading-6">投产 {info?.production_quantity} · 报废 {info?.scrap_quantity} · 备用 {info?.reserve_quantity}<br />客户还差 {info?.delivery_gap} · 还需合格 {info?.qualification_gap ?? "—"} · 剩余可计产值数量 {info?.billable_remaining}</div>
             {error && <div className="bg-rose-50 border border-rose-200 text-rose-700 px-3 py-2 text-sm flex items-start gap-2"><AlertCircle className="w-4 h-4 mt-0.5 shrink-0"/>{error}</div>}
 
             <div className="grid sm:grid-cols-2 gap-4">

@@ -10,6 +10,8 @@ import BusinessEntrySettings from "../components/BusinessEntrySettings";
 import CostEntryModal from "../components/CostEntryModal";
 import FinanceReviewPanel from "../components/FinanceReviewPanel";
 import AccountingGuide from "../features/accounting/AccountingGuide";
+import { rememberMonth, reportMonth } from "../features/accounting/reportMonth";
+import UnpricedParts from "../features/accounting/UnpricedParts";
 import FinanceMonthTable from "../features/accounting/FinanceMonthTable";
 import OrderCostMonthTable from "../features/accounting/OrderCostMonthTable";
 import {
@@ -29,7 +31,8 @@ const emptyAnnual = (year: string): AnnualFinanceSummary => ({
 });
 export default function Finance({ mode = "overview" }: { mode?: FinanceMode }) {
   const currentYear = String(new Date().getFullYear());
-  const [year, setYear] = useState(currentYear),
+  const [initialMonth] = useState(() => reportMonth() || defaultFinanceMonth(currentYear));
+  const [year, setYear] = useState(initialMonth.slice(0,4)),
     [summary, setSummary] = useState<FinanceSummaryResponse>({
       year: currentYear,
       months: [],
@@ -40,7 +43,7 @@ export default function Finance({ mode = "overview" }: { mode?: FinanceMode }) {
     [error, setError] = useState("");
   const [showCost, setShowCost] = useState(false),
     [policyVersion, setPolicyVersion] = useState(0),
-    [month, setMonth] = useState(defaultFinanceMonth(currentYear));
+    [month, setMonth] = useState(initialMonth);
   const [section, setSection] = useState<
       "details" | "history" | "allocation" | null
     >(null),
@@ -84,13 +87,16 @@ export default function Finance({ mode = "overview" }: { mode?: FinanceMode }) {
   useEffect(() => {
     const target = pendingSection.current;
     pendingSection.current = null;
-    setMonth(target?.month || defaultFinanceMonth(year));
+    setMonth(target?.month || (month.startsWith(year+"-") ? month : defaultFinanceMonth(year)));
     setSection(target?.section || null);
     void load();
     return () => {
       generation.current++;
     };
   }, [year]);
+  useEffect(() => {
+    if (month.startsWith(year + "-")) rememberMonth(month);
+  }, [month, year]);
   const openSection = (next: typeof section, selectedMonth = month) => {
     if (panelBusy) return;
     if (
@@ -235,7 +241,11 @@ export default function Finance({ mode = "overview" }: { mode?: FinanceMode }) {
         </header>
         <AccountingGuide mode={mode} />
         {!loading && !error && (
-          <FinanceReadiness summary={summary} month={month} />
+          <>
+            <FinanceReadiness summary={summary} month={month} />
+            {!!selectedMonthSummary?.unpriced_items && <UnpricedParts key={month} month={month}
+              count={selectedMonthSummary.unpriced_items} busy={panelBusy} onBusy={setPanelBusy} onSaved={load} />}
+          </>
         )}
         {mode === "output" && (
           <section className="erp-card p-4" aria-label="所选月份金额对比">

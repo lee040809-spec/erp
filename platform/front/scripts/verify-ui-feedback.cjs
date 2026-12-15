@@ -1,7 +1,7 @@
 const fs = require('fs'), path = require('path'), vm = require('vm'), assert = require('assert/strict');
 const root = path.resolve(__dirname, '..'), ts = require(root + '/node_modules/typescript'), React = require(root + '/node_modules/react');
 let state = [], deps = [], effects = [], refs = [], index = 0, refIndex = 0, effectIndex = 0, failPlan = true, failFinance = false, requests = [], saved = 0, sent;
-const react = { ...React, useMemo: f => f(), useCallback: f => f, useRef(v) { const i = refIndex++; return refs[i] || (refs[i] = { current: v }); }, useState(v) { const i = index++; if (!(i in state)) state[i] = v; return [state[i], v => state[i] = typeof v === 'function' ? v(state[i]) : v]; }, useEffect(f, next) { const i = effectIndex++; if (!deps[i] || next.some((v, j) => v !== deps[i][j])) { deps[i] = next; effects.push(f); } } };
+const react = { ...React, useMemo: f => f(), useCallback: f => f, useRef(v) { const i = refIndex++; return refs[i] || (refs[i] = { current: v }); }, useState(v) { const i = index++; if (!(i in state)) state[i] = typeof v === "function" ? v() : v; return [state[i], v => state[i] = typeof v === 'function' ? v(state[i]) : v]; }, useEffect(f, next) { const i = effectIndex++; if (!deps[i] || next.some((v, j) => v !== deps[i][j])) { deps[i] = next; effects.push(f); } } };
 const storage = new Map([['auth_token', 'test-token']]), location = { href: '/platform/' };
 let response = { status: 200 };
 function load(file) {
@@ -11,6 +11,8 @@ function load(file) {
     if (name === 'react') return react;
     if (name === 'react/jsx-runtime') return require(root + '/node_modules/react/jsx-runtime');
     if (name === 'lucide-react') return require(root + '/node_modules/lucide-react');
+    if (name.endsWith('reportMonth')) return load('features/accounting/reportMonth.ts');
+    if (name.endsWith('scopedStorage')) return load('utils/scopedStorage.ts');
     if (name.endsWith('financePresentation')) return load('features/accounting/financePresentation.ts');
     if (name.startsWith('../features/')) return { __esModule: true, default: () => null };
     if (name.endsWith('financeAccess')) return { fetchFinanceAccess: async () => ({ can_view_summary: true }) };

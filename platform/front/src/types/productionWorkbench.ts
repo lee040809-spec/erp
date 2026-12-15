@@ -3,6 +3,11 @@ import type { DashboardItem } from '../services/api';
 export interface ProductionTask extends DashboardItem {
   order_costs?: import('../types').OrderCostTotals;
  flow?: import("./productionFlow").FlowSummary;
+  delivery_overdue?: boolean;
+  delivery_review?: boolean;
+  available_delivery?: number;
+  next_due?: string;
+  outside?: {supplier:string; expected:string; stage:string; qty:number; waiting:number}[];
   customer_name: string;
   assignee: string;
   equipment: string;

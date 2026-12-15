@@ -138,6 +138,7 @@ export interface DashboardItem {
   processes: Array<{
     id: number;
     order_item_id: number;
+    cutting_spec?: string | null;
     name: string;
     is_outsourced: boolean;
     outsourcing_fee: number;

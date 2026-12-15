@@ -1,8 +1,10 @@
 package middleware
 
 import (
+	"bytes"
 	"errors"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"machining-erp/internal/drawings"
 )
 
 type zeroReader struct{}
@@ -46,6 +49,60 @@ func TestResourceLimitsBodies(t *testing.T) {
 	r.ServeHTTP(res, httptest.NewRequest("POST", "/body", strings.NewReader("small")))
 	if res.Code != 200 {
 		t.Fatal("limit did not recover")
+	}
+}
+
+// Exercise the multipart overhead and file limit separately, without a database.
+func TestDrawingUploadBoundary(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	const path = "/api/platform/drawings"
+	store := drawings.NewStorage(t.TempDir())
+	r := gin.New()
+	r.Use(ResourceLimits())
+	r.POST(path, func(c *gin.Context) {
+		file, header, err := c.Request.FormFile("file")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer file.Close()
+		saved, err := store.Save(file, header.Filename)
+		if err != nil {
+			c.Status(http.StatusRequestEntityTooLarge)
+			return
+		}
+		if saved.Size != header.Size {
+			t.Fatal("file truncated")
+		}
+		c.Status(http.StatusNoContent)
+	})
+	for _, tc := range []struct {
+		size int64
+		want int
+	}{
+		{drawings.MaxFileSize, http.StatusNoContent},
+		{drawings.MaxFileSize + 1, http.StatusRequestEntityTooLarge},
+	} {
+		var body bytes.Buffer
+		body.Grow(int(tc.size) + 1024)
+		w := multipart.NewWriter(&body)
+		part, err := w.CreateFormFile("file", "boundary.pdf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pdf := io.MultiReader(strings.NewReader("%PDF-1.7\n"), zeroReader{})
+		if _, err = io.CopyN(part, pdf, tc.size); err != nil {
+			t.Fatal(err)
+		}
+		if err = w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest(http.MethodPost, path, &body)
+		req.Header.Set("Content-Type", w.FormDataContentType())
+		res := httptest.NewRecorder()
+		r.ServeHTTP(res, req)
+		if res.Code != tc.want {
+			t.Fatalf("file size %d, got %d, want %d", tc.size, res.Code, tc.want)
+		}
 	}
 }
 

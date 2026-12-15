@@ -12,7 +12,7 @@ import (
 
 var (
 	ErrOrderScope      = errors.New("订单、零件或工序不属于当前公司和订单")
-	ErrPostedOrder     = errors.New("订单已有完工或费用台账，不能直接删除；请通过核算调整流程处理")
+	ErrPostedOrder     = errors.New("已有交货、完工、异常或费用记录，不能直接删除。请到业务记录核对，数量和日期请在办理零件中更正")
 	ErrPostedQuantity  = errors.New("投产数量须不少于订单数量和已确认合格数加报废数，订单数量不能小于已计产值数量")
 	ErrCompletionState = errors.New("合格完工数量未确认或状态与已确认数量不一致，请通过合格完工报工处理")
 	ErrDeliveryState   = errors.New("已交付零件不能直接回退状态，请通过交付调整流程处理")
@@ -48,6 +48,15 @@ func protectPostedItem(tx *gorm.DB, corpID, itemID int64) error {
 	}
 	if count > 0 {
 		return ErrTimedProcess
+	}
+	if err := tx.Raw(`SELECT EXISTS(SELECT 1 FROM part_drawings WHERE corp_id=? AND order_item_id=?)
+          OR EXISTS(SELECT 1 FROM order_processes WHERE corp_id=? AND order_item_id=? AND (deleted_at IS NOT NULL OR status IN ('processing','completed')))
+          OR EXISTS(SELECT 1 FROM process_time_events WHERE corp_id=? AND order_item_id=?)
+          OR EXISTS(SELECT 1 FROM order_items WHERE corp_id=? AND id=? AND COALESCE(drawing_data,'')<>'')`, corpID, itemID, corpID, itemID, corpID, itemID, corpID, itemID).Scan(&count).Error; err != nil {
+		return err
+	}
+	if count > 0 {
+		return ErrOrderAttachment
 	}
 	return nil
 }
@@ -212,4 +221,23 @@ func (r *OrderRepository) UpdateItemForCorp(corpID, itemID int64, status *string
 		}
 		return tx.Model(&order).Update("status", utils.CalculateStatus(statuses)).Error
 	})
+}
+
+// Call only after protectPostedItem has ruled out activity and historical
+// links for every part. A soft-deleted child cannot outlive a deleted parent.
+func deleteUnusedSteps(tx *gorm.DB, corp int64, ids []int64) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	if err := tx.Unscoped().Where("corp_id=? AND order_item_id IN ? AND deleted_at IS NULL AND status='pending' AND actual_start_at IS NULL AND actual_end_at IS NULL", corp, ids).Delete(&models.OrderProcess{}).Error; err != nil {
+		return err
+	}
+	var remaining int64
+	if err := tx.Unscoped().Model(&models.OrderProcess{}).Where("corp_id=? AND order_item_id IN ?", corp, ids).Count(&remaining).Error; err != nil {
+		return err
+	}
+	if remaining > 0 {
+		return ErrOrderAttachment
+	}
+	return nil
 }

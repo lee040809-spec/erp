@@ -71,11 +71,8 @@ func (r *OrderRepository) GetWithFilters(filters OrderFilters) (OrderListResult,
 	}
 
 	// 根据期限类型筛选
-	today := time.Now().Format("2006-01-02")
+	today := productionflow.Today()
 
-	if filters.DateType == "overdue" {
-		baseQuery = baseQuery.Where("status NOT IN ?", []string{"delivered", "completed"})
-	}
 	if filters.DateType != "" && filters.DateType != "overdue" {
 		baseQuery = baseQuery.Where("status NOT IN ?", []string{"delivered", "completed"})
 		ruleType := map[string]string{"near_due": "imminent", "warning": "warning"}[filters.DateType]
@@ -96,15 +93,19 @@ func (r *OrderRepository) GetWithFilters(filters OrderFilters) (OrderListResult,
 
 	// 如果有零件级别筛选，需要子查询
 	if filters.DueDateStart != "" || filters.DueDateEnd != "" || filters.PartNumber != "" || filters.PartName != "" || filters.DateType == "overdue" {
+		dueColumn := "due_date"
 		subQuery := r.db.Model(&models.OrderItem{}).Select("DISTINCT order_id").Where("corp_id = ?", filters.CorpID)
 		if filters.DateType == "overdue" {
-			subQuery = subQuery.Where("due_date IS NOT NULL AND due_date < ?", today)
+			dueColumn = DueSQL
+			subQuery = r.db.Table("order_items AS i").Select("DISTINCT i.order_id").
+				Joins(DeliveryJoins, filters.CorpID, filters.CorpID, filters.CorpID).
+				Where("i.corp_id=? AND "+OverdueSQL, filters.CorpID, today)
 		}
 		if filters.DueDateStart != "" {
-			subQuery = subQuery.Where("due_date >= ?", filters.DueDateStart)
+			subQuery = subQuery.Where(dueColumn+" >= ?", filters.DueDateStart)
 		}
 		if filters.DueDateEnd != "" {
-			subQuery = subQuery.Where("due_date <= ?", filters.DueDateEnd)
+			subQuery = subQuery.Where(dueColumn+" <= ?", filters.DueDateEnd)
 		}
 		if filters.PartName != "" {
 			subQuery = subQuery.Where("part_name LIKE ?", "%"+filters.PartName+"%")
@@ -164,11 +165,18 @@ func (r *OrderRepository) GetWithFilters(filters OrderFilters) (OrderListResult,
 		return OrderListResult{}, err
 	}
 	for n := range items {
-		s := summaries[items[n].ID]
-		items[n].FlowTracking = s.Tracking
-		items[n].DeliveryBatches = s.Batches
-		items[n].NextBatchDueDate = s.NextDueDate
-		items[n].OpenOutsourcing = s.OpenOutsourcing
+		it := &items[n]
+		s := summaries[it.ID]
+		it.FlowTracking = s.Tracking
+		it.DeliveryBatches = s.Batches
+		it.NextBatchDueDate = s.NextDueDate
+		due := s.NextDueDate
+		if len(s.Batches) == 0 && it.DueDate != nil {
+			due = it.DueDate.Format("2006-01-02")
+		}
+		it.DeliveryReview = it.DeliveryGap > 0 && (it.Status == models.OrderStatusDelivered || (it.Status == models.OrderStatusCompleted && it.QualifiedQuantity <= 0) || (len(s.Batches) > 0 && due == ""))
+		it.DeliveryOverdue = it.DeliveryGap > 0 && !it.DeliveryReview && due != "" && due < today
+		it.OpenOutsourcing = s.OpenOutsourcing
 	}
 	// 6. 组装数据
 	// 构建工序映射
@@ -188,6 +196,7 @@ func (r *OrderRepository) GetWithFilters(filters OrderFilters) (OrderListResult,
 	for i := range orders {
 		orders[i].Items = itemMap[orders[i].ID]
 		sortOrderItemsByDate(orders[i].Items, orders[i].StartDate)
+		orders[i].EditToken = orderEditToken(orders[i], orders[i].Items)
 	}
 
 	fmt.Printf("[OrderRepo] GetWithFilters total took %v ms\n", time.Since(startTime).Milliseconds())
