@@ -145,6 +145,9 @@ func (h *ProcessTimelineHandler) Save(c *gin.Context) {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id=? AND order_item_id=? AND corp_id=?", processID, itemID, corp).Take(&before).Error; err != nil {
 			return err
 		}
+		if before.Name == models.WholePartStep {
+			return errors.New("全工序外协无需排期，请通过外协发出与回厂登记")
+		}
 		if before.Name == "送货" {
 			return errors.New("送货请在交货记录中登记实际日期")
 		}

@@ -94,6 +94,9 @@ func (r *OrderRepository) UpdateProcessForCorp(corpID, itemID, processID int64, 
 			return errors.New("已启用工序数量跟踪，请通过分批生产窗口报工，状态由数量自动更新")
 		}
 		updates := map[string]interface{}{}
+		if process.Name == models.WholePartStep {
+			return errors.New("全工序外协请通过外协发出与回厂登记")
+		}
 		if status != nil && process.Name == "送货" {
 			return ErrDeliveryState
 		}

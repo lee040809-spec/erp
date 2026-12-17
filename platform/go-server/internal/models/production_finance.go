@@ -59,6 +59,9 @@ type MonthlyFinanceSummary struct {
 	UnpricedItems          int64           `json:"unpriced_items"`
 	PendingPricingCount    int64           `json:"pending_pricing_count"`
 	PendingPricingQuantity string          `json:"pending_pricing_quantity"`
+	OrderCount             int64           `json:"order_count"`
+	OrderQuantity          int64           `json:"order_quantity"`
+	UnpricedQuantity       int64           `json:"unpriced_quantity"`
 	OrderAmount            string          `json:"order_amount"`
 	OrderCosts             OrderCostTotals `json:"order_costs"`
 	Month                  string          `json:"month"`

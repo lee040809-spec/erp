@@ -128,6 +128,15 @@ func (h *ProductionWorkbenchHandler) Save(c *gin.Context) {
 		if len(items) != len(ids) {
 			return fmt.Errorf("零件不存在或不属于当前公司")
 		}
+		if req.Assignee != nil || req.Equipment != nil || req.PlannedStart != nil || req.PlannedEnd != nil || req.EstimatedHours != nil {
+			var full int64
+			if err := tx.Model(&models.OrderProcess{}).Where("corp_id=? AND order_item_id IN ? AND name=? AND is_outsourced=1", corp, ids, models.WholePartStep).Count(&full).Error; err != nil {
+				return err
+			}
+			if full > 0 {
+				return fmt.Errorf("全工序外协无需安排内部设备和工期，请从外协订单登记要求回厂日期")
+			}
+		}
 		parents := map[int64]bool{}
 		for _, o := range orders {
 			parents[o.ID] = true

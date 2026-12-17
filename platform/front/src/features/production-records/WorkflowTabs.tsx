@@ -13,7 +13,9 @@ export default function WorkflowTabs({
   step,
   busy,
   navigate,
+  whole = false,
 }: {
+  whole?: boolean;
   step: WorkflowStep;
   busy: boolean;
   navigate: (step: WorkflowStep) => void;
@@ -30,12 +32,28 @@ export default function WorkflowTabs({
       {label}
     </button>
   );
+  const secondary = whole
+    ? more.filter(([key]) => key !== "outsourcing")
+    : more;
   return (
-    <nav aria-label="零件操作流程" className="erp-workflow-tabs">
-      {main.map(render)}
-      <details open={more.some(([key]) => key === step)} className="flex-1">
+    <nav
+      aria-label="零件操作流程"
+      className={whole ? "erp-workflow-tabs pp-whole" : "erp-workflow-tabs"}
+    >
+      {whole ? (
+        <>
+          {render(["outsourcing", "1 外协下单与回厂"])}
+          {main.slice(1).map(render)}
+        </>
+      ) : (
+        main.map(render)
+      )}
+      <details
+        open={secondary.some(([key]) => key === step)}
+        className="flex-1"
+      >
         <summary className="erp-btn cursor-pointer w-fit">更多业务</summary>
-        <div className="flex flex-wrap gap-2 mt-2">{more.map(render)}</div>
+        <div className="flex flex-wrap gap-2 mt-2">{secondary.map(render)}</div>
       </details>
     </nav>
   );

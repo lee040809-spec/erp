@@ -1,3 +1,5 @@
+import PartProgressRow from "../features/orders/PartProgressRow";
+import { isWhole } from "../features/orders/partProgress";
 import { readScoped, writeScoped } from "../utils/scopedStorage";
 import { useRememberedScroll } from "../hooks/useRememberedScroll";
 import { businessToday } from "../utils/businessDate";
@@ -9,6 +11,9 @@ import {
   RefreshCw,
   Plus,
   ArrowUpRight,
+  ClipboardList,
+  Truck,
+  ReceiptText,
   CalendarDays,
   UserRound,
   X,
@@ -103,9 +108,15 @@ async function request(url: string, body?: unknown) {
 }
 
 const extraViews = [
-  ["ready","待交货"], ["surplus","生产余量"], ["review","历史交付待核对"],
-  ["needs_order","外协待下单"], ["dispatch","外协待发出"], ["quality","不合格待处理"],
-  ["settlement","外协待对账"], ["settled","外协已入账"], ["legacy_outsource","旧外协待核实"],
+  ["ready", "待交货"],
+  ["surplus", "生产余量"],
+  ["review", "历史交付待核对"],
+  ["needs_order", "外协待下单"],
+  ["dispatch", "外协待发出"],
+  ["quality", "不合格待处理"],
+  ["settlement", "外协待对账"],
+  ["settled", "外协已入账"],
+  ["legacy_outsource", "旧外协待核实"],
 ] as const;
 const views = [
   ["all", "全部任务", "total", Boxes, "blue"],
@@ -114,6 +125,14 @@ const views = [
   ["overdue", "交期逾期", "overdue", Clock3, "rose"],
   ["blocked", "生产受阻", "blocked", AlertTriangle, "amber"],
   ["outsourced", "外协待回", "outsourced", ArrowUpRight, "violet"],
+] as const;
+const supplierViews = [
+  views[0],
+  ["needs_order", "待下单", "needs_order", ClipboardList, "slate"],
+  ["dispatch", "待发出", "dispatch", Truck, "indigo"],
+  views[5],
+  ["quality", "不合格待处理", "quality", AlertTriangle, "rose"],
+  ["settlement", "待对账", "settlement", ReceiptText, "amber"],
 ] as const;
 export default function ProductionWorkbench(props: Props) {
   const saved = useMemo(
@@ -153,6 +172,33 @@ export default function ProductionWorkbench(props: Props) {
     initialMode?: "timeline" | "route",
   ) => setWorkflow({ task, initialStep, processId, initialMode });
   const [chartMode, setChartMode] = useState(saved.chartMode || false);
+  const [route, setRoute] = useState<NonNullable<WorkbenchState["route"]>>(
+    saved.route || "",
+  );
+  const [overview, setOverview] = useState(saved.overview ?? true);
+  const scope = chartMode ? "workshop" : route;
+  const assignable = data.items.filter(
+    (t) =>
+      !isWhole(t.processes) && !["completed", "delivered"].includes(t.status),
+  );
+  const outsourceView = [
+    "outsourced",
+    "dispatch",
+    "quality",
+    "settlement",
+    "settled",
+    "legacy_outsource",
+    "needs_order",
+  ].includes(view);
+  const firstStep =
+    view === "ready"
+      ? "delivery"
+      : view === "review"
+        ? "records"
+        : outsourceView
+          ? "outsourcing"
+          : undefined;
+
   const scrollRef = useRememberedScroll(
     "workbench-scroll",
     !loading && data.items.length > 0,
@@ -167,8 +213,10 @@ export default function ProductionWorkbench(props: Props) {
       size,
       density,
       chartMode,
+      route,
+      overview,
     });
-  }, [view, search, query, page, size, density, chartMode]);
+  }, [view, search, query, page, size, density, chartMode, route, overview]);
   const version = useRef(0),
     inFlight = useRef(false);
   const [loadError, setLoadError] = useState("");
@@ -177,11 +225,15 @@ export default function ProductionWorkbench(props: Props) {
     setLoading(true);
     try {
       const result = await request(
-        `/api/platform/production/workbench?view=${view}&search=${encodeURIComponent(query)}&page=${page}&pageSize=${size}`,
+        `/api/platform/production/workbench?view=${view}&route=${scope}&search=${encodeURIComponent(query)}&page=${page}&pageSize=${size}`,
       );
       if (v === version.current) {
-        if (page>1 && !result.items?.length && result.total <= (page-1)*size) {
-          setPage(Math.max(1,Math.ceil(result.total/size)));
+        if (
+          page > 1 &&
+          !result.items?.length &&
+          result.total <= (page - 1) * size
+        ) {
+          setPage(Math.max(1, Math.ceil(result.total / size)));
           return;
         }
         setLoadError("");
@@ -215,7 +267,7 @@ export default function ProductionWorkbench(props: Props) {
     return () => {
       version.current++;
     };
-  }, [view, query, page, size, props.orderRefresh]);
+  }, [view, query, page, size, scope, props.orderRefresh]);
   const act = async (action: () => Promise<unknown>, message: string) => {
     if (inFlight.current) return;
     inFlight.current = true;
@@ -284,7 +336,17 @@ export default function ProductionWorkbench(props: Props) {
         itemId: task.item_id,
         orderNumber: task.order_number,
         partName: task.part_name,
-        state: { view, search, query, page, size, density, chartMode },
+        state: {
+          view,
+          search,
+          query,
+          page,
+          size,
+          density,
+          chartMode,
+          route,
+          overview,
+        },
       });
       return;
     }
@@ -349,49 +411,54 @@ export default function ProductionWorkbench(props: Props) {
         </div>
       </header>
       {noticeBlock}
-      <div className="erp-workbench-stats grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3">
-        {views.map(([key, label, count, Icon, tone]) => {
-          const color = {
-            blue: "text-blue-600 bg-blue-50",
-            slate: "text-slate-600 bg-slate-100",
-            indigo: "text-indigo-600 bg-indigo-50",
-            rose: "text-rose-600 bg-rose-50",
-            amber: "text-amber-600 bg-amber-50",
-            violet: "text-violet-600 bg-violet-50",
-          }[tone];
-          return (
-            <button
-              key={key}
-              onClick={() => {
-                setView(key);
-                setPage(1);
-              }}
-              aria-pressed={view === key}
-              title={workbenchViewDescriptions[key]}
-              className={`erp-card p-4 text-left transition-all hover:-translate-y-0.5 ${view === key ? "ring-2 ring-blue-500 border-transparent" : "hover:shadow-md"}`}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-sm text-slate-500">{label}</span>
-                <span className={`rounded-lg p-2 ${color}`}>
-                  <Icon size={17} />
-                </span>
-              </div>
-              <p className="text-[28px] font-bold text-slate-900 mt-2">
-                {data.stats[count]}
-                <span className="ml-1 text-xs font-normal text-slate-400">
-                  项
-                </span>
-              </p>
-              <p className="text-xs text-slate-400 mt-1">
-                <span>{data.metrics[key]?.orders || 0} 个订单</span>
-                <span className="erp-metric-separator"> · </span>
-                <span>
-                  {(data.metrics[key]?.pieces || 0).toLocaleString()} 件
-                </span>
-              </p>
-            </button>
-          );
-        })}
+      <div className="erp-workbench-stats pp-stats grid grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3">
+        {(scope === "full" ? supplierViews : views).map(
+          ([key, label, count, Icon, tone]) => {
+            const color = {
+              blue: "text-blue-600 bg-blue-50",
+              slate: "text-slate-600 bg-slate-100",
+              indigo: "text-indigo-600 bg-indigo-50",
+              rose: "text-rose-600 bg-rose-50",
+              amber: "text-amber-600 bg-amber-50",
+              violet: "text-violet-600 bg-violet-50",
+            }[tone];
+            return (
+              <button
+                key={key}
+                onClick={() => {
+                  setView(key);
+                  setPage(1);
+                }}
+                aria-pressed={view === key}
+                title={workbenchViewDescriptions[key]}
+                className={`erp-card p-4 text-left transition-all hover:-translate-y-0.5 ${view === key ? "ring-2 ring-blue-500 border-transparent" : "hover:shadow-md"}`}
+              >
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-slate-500">{label}</span>
+                  <span className={`rounded-lg p-2 ${color}`}>
+                    <Icon size={17} />
+                  </span>
+                </div>
+                <p className="text-[28px] font-bold text-slate-900 mt-2">
+                  {data.metrics[key]?.items ??
+                    (count in data.stats
+                      ? data.stats[count as keyof Data["stats"]]
+                      : 0)}
+                  <span className="ml-1 text-xs font-normal text-slate-400">
+                    项
+                  </span>
+                </p>
+                <p className="text-xs text-slate-400 mt-1">
+                  <span>{data.metrics[key]?.orders || 0} 个订单</span>
+                  <span className="erp-metric-separator"> · </span>
+                  <span>
+                    {(data.metrics[key]?.pieces || 0).toLocaleString()} 件
+                  </span>
+                </p>
+              </button>
+            );
+          },
+        )}
       </div>
       <section
         className={`erp-card ${chartMode ? "erp-workbench-gantt-card" : "overflow-hidden"}`}
@@ -404,7 +471,7 @@ export default function ProductionWorkbench(props: Props) {
                 ? "未完成任务"
                 : view === "week"
                   ? "本周待交"
-                  : [...views,...extraViews].find((v) => v[0] === view)?.[1]}
+                  : [...views, ...extraViews].find((v) => v[0] === view)?.[1]}
               <span className="ml-2 text-xs rounded-full bg-slate-100 text-slate-500 px-2 py-1">
                 {loading ? "查询中" : data.total}
               </span>
@@ -458,7 +525,7 @@ export default function ProductionWorkbench(props: Props) {
                 清除
               </button>
             )}
-            {!chartMode && (
+            {!chartMode && !overview && (
               <button
                 type="button"
                 aria-label="切换任务密度"
@@ -489,7 +556,11 @@ export default function ProductionWorkbench(props: Props) {
             >
               {[
                 ...views.map(([key, label]) => [key, label]),
-                ...extraViews.map(([key,label])=>[key,label+(data.metrics[key] ? " · "+data.metrics[key].items : "")]),
+                ...extraViews.map(([key, label]) => [
+                  key,
+                  label +
+                    (data.metrics[key] ? " · " + data.metrics[key].items : ""),
+                ]),
                 ["unfinished", "只看未完成"],
                 ["week", "本周待交"],
               ].map(([key, label]) => (
@@ -500,9 +571,26 @@ export default function ProductionWorkbench(props: Props) {
             </select>
           </label>
           <button
-            className={`erp-btn ${!chartMode ? "erp-primary" : ""}`}
-            aria-pressed={!chartMode}
-            onClick={() => setChartMode(false)}
+            className={
+              "erp-btn " + (!chartMode && overview ? "erp-primary" : "")
+            }
+            aria-pressed={!chartMode && overview}
+            onClick={() => {
+              setChartMode(false);
+              setOverview(true);
+            }}
+          >
+            进度总览
+          </button>
+          <button
+            className={
+              "erp-btn " + (!chartMode && !overview ? "erp-primary" : "")
+            }
+            aria-pressed={!chartMode && !overview}
+            onClick={() => {
+              setChartMode(false);
+              setOverview(false);
+            }}
           >
             任务列表
           </button>
@@ -517,11 +605,66 @@ export default function ProductionWorkbench(props: Props) {
           >
             工序甘特图
           </button>
-          {extraViews.filter(([key])=>key==="ready"||key==="surplus"||((data.metrics[key]?.items||0)>0 && ["dispatch","quality","settlement","legacy_outsource"].includes(key))).map(([key,label])=>
-            <button key={key} type="button" aria-pressed={key===view} className={`erp-btn text-xs px-2 min-h-7 ${view===key?"erp-primary":""}`} onClick={()=>{setView(key);setPage(1)}}>{label} {data.metrics[key]?.items||0}</button>)}
+          {(["", "workshop", "full"] as const).map((key) => (
+            <button
+              className={
+                "erp-btn pp-mode text-xs " +
+                (scope === key
+                  ? "bg-violet-100 text-violet-800 border-violet-200"
+                  : "")
+              }
+              key={key}
+              aria-pressed={scope === key}
+              onClick={() => {
+                setRoute(key);
+                if (
+                  key === "full" &&
+                  ["legacy_outsource", "unassigned"].includes(view)
+                )
+                  setView("all");
+                setPage(1);
+                if (key !== "workshop") setChartMode(false);
+              }}
+            >
+              {key === "full"
+                ? "全工序外协"
+                : key === "workshop"
+                  ? "厂内加工"
+                  : "全部方式"}
+            </button>
+          ))}
+          {extraViews
+            .filter(
+              ([key]) =>
+                key === "ready" ||
+                key === "surplus" ||
+                (scope !== "full" &&
+                  (data.metrics[key]?.items || 0) > 0 &&
+                  [
+                    "needs_order",
+                    "dispatch",
+                    "quality",
+                    "settlement",
+                    "legacy_outsource",
+                  ].includes(key)),
+            )
+            .map(([key, label]) => (
+              <button
+                key={key}
+                type="button"
+                aria-pressed={key === view}
+                className={`erp-btn text-xs px-2 min-h-7 ${view === key ? "erp-primary" : ""}`}
+                onClick={() => {
+                  setView(key);
+                  setPage(1);
+                }}
+              >
+                {label} {data.metrics[key]?.items || 0}
+              </button>
+            ))}
           {chartMode && (
             <span className="text-xs text-slate-400">
-              显示当前筛选本页零件的生产工序，翻页查看其余任务
+              仅显示厂内及部分外协工序。全工序外协请在进度总览跟进回厂。
             </span>
           )}
         </div>
@@ -540,7 +683,10 @@ export default function ProductionWorkbench(props: Props) {
               quantity: task.quantity,
               delivery: task.delivery,
               review: task.delivery_review,
-              nextDue: task.delivery_gap>0 && !task.delivery_review ? task.next_due : undefined,
+              nextDue:
+                task.delivery_gap > 0 && !task.delivery_review
+                  ? task.next_due
+                  : undefined,
               batches: task.flow?.batches,
             }))}
             onEditRoute={
@@ -576,21 +722,21 @@ export default function ProductionWorkbench(props: Props) {
             }}
           />
         )}
-        {data.can_manage && !chartMode && !loading && (
+        {data.can_manage && assignable.length > 0 && !chartMode && !loading && (
           <div className="px-5 py-3 bg-slate-50/70 flex items-center justify-between gap-3 text-xs">
             <label className="flex items-center gap-2 text-slate-500">
               <input
                 type="checkbox"
                 checked={
-                  data.items.length > 0 && selected.length === data.items.length
+                  assignable.length > 0 && selected.length === assignable.length
                 }
                 onChange={(e) =>
                   setSelected(
-                    e.target.checked ? data.items.map((t) => t.item_id) : [],
+                    e.target.checked ? assignable.map((t) => t.item_id) : [],
                   )
                 }
               />
-              选择本页
+              选择本页可安排零件
               <span className="text-slate-400">
                 {selected.length ? `已选 ${selected.length} 项` : ""}
               </span>
@@ -608,49 +754,66 @@ export default function ProductionWorkbench(props: Props) {
           loading={loading}
           error={loadError}
           empty={!data.items.length}
-          filtered={!!query || view !== "all"}
+          filtered={!!query || view !== "all" || !!scope}
           onRetry={() => void load()}
           onReset={() => {
             setLoading(true);
             setSearch("");
             setQuery("");
             setView("all");
+            setRoute("");
+            setChartMode(false);
             setPage(1);
           }}
         />
         {!chartMode && !loading && (
           <div className="divide-y divide-slate-100">
-            {data.items.map((task) => (
-              <WorkbenchTaskCard
-                key={task.item_id}
-                task={task}
-                density={density}
-                canManage={data.can_manage}
-                saving={saving}
-                selected={selected.includes(task.item_id)}
-                today={businessToday()}
-                onSelect={(checked) =>
-                  setSelected(
-                    checked
-                      ? [...selected, task.item_id]
-                      : selected.filter((id) => id !== task.item_id),
-                  )
-                }
-                onOpenOrder={() => openOrder(task)}
-                onDetails={() => openWorkflow(task,view==="ready"?"delivery":view==="review"?"records": ["outsourced","dispatch","quality","settlement","settled","legacy_outsource","needs_order"].includes(view)?"outsourcing":undefined)}
-                onQuantities={() => openWorkflow(task)}
-                onUnblock={() => {
-                  void act(
-                    () =>
-                      request("/api/platform/production/plans", {
-                        item_ids: [task.item_id],
-                        blocked_reason: "",
-                      }),
-                    "阻塞已解除",
-                  );
-                }}
-              />
-            ))}
+            {data.items.map((task) => {
+              const canAssign = data.can_manage && assignable.includes(task);
+              const select = (checked: boolean) =>
+                setSelected((old) =>
+                  checked
+                    ? [...old, task.item_id]
+                    : old.filter((id) => id !== task.item_id),
+                );
+              if (overview)
+                return (
+                  <PartProgressRow
+                    key={task.item_id}
+                    part={task}
+                    onOrder={() => openOrder(task)}
+                    onOpen={(step) => openWorkflow(task, firstStep || step)}
+                    disabled={saving}
+                    onSelect={canAssign ? select : undefined}
+                    selected={selected.includes(task.item_id)}
+                  />
+                );
+              return (
+                <WorkbenchTaskCard
+                  key={task.item_id}
+                  task={task}
+                  density={density}
+                  canManage={canAssign}
+                  saving={saving}
+                  selected={selected.includes(task.item_id)}
+                  today={businessToday()}
+                  onSelect={select}
+                  onOpenOrder={() => openOrder(task)}
+                  onDetails={() => openWorkflow(task, firstStep)}
+                  onQuantities={() => openWorkflow(task)}
+                  onUnblock={() => {
+                    void act(
+                      () =>
+                        request("/api/platform/production/plans", {
+                          item_ids: [task.item_id],
+                          blocked_reason: "",
+                        }),
+                      "阻塞已解除",
+                    );
+                  }}
+                />
+              );
+            })}
           </div>
         )}
       </section>

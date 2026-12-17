@@ -1,3 +1,6 @@
+import { financeCsv } from "../features/accounting/financeCsv";
+import MonthlyPerformance from "../features/accounting/MonthlyPerformance";
+import { businessToday } from "../utils/businessDate";
 import FinanceReadiness from "../features/accounting/FinanceReadiness";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -30,9 +33,12 @@ const emptyAnnual = (year: string): AnnualFinanceSummary => ({
   operating_profit: "0",
 });
 export default function Finance({ mode = "overview" }: { mode?: FinanceMode }) {
-  const currentYear = String(new Date().getFullYear());
-  const [initialMonth] = useState(() => reportMonth() || defaultFinanceMonth(currentYear));
-  const [year, setYear] = useState(initialMonth.slice(0,4)),
+  const currentMonth = businessToday().slice(0, 7);
+  const currentYear = currentMonth.slice(0, 4);
+  const [initialMonth] = useState(() =>
+    mode === "output" ? currentMonth : reportMonth() || currentMonth,
+  );
+  const [year, setYear] = useState(initialMonth.slice(0, 4)),
     [summary, setSummary] = useState<FinanceSummaryResponse>({
       year: currentYear,
       months: [],
@@ -87,7 +93,14 @@ export default function Finance({ mode = "overview" }: { mode?: FinanceMode }) {
   useEffect(() => {
     const target = pendingSection.current;
     pendingSection.current = null;
-    setMonth(target?.month || (month.startsWith(year+"-") ? month : defaultFinanceMonth(year)));
+    setMonth(
+      target?.month ||
+        (month.startsWith(year + "-")
+          ? month
+          : year === currentYear
+            ? currentMonth
+            : defaultFinanceMonth(year)),
+    );
     setSection(target?.section || null);
     void load();
     return () => {
@@ -119,68 +132,7 @@ export default function Finance({ mode = "overview" }: { mode?: FinanceMode }) {
   const selectedMonthSummary = summary.months.find((m) => m.month === month);
   const exportCsv = () => {
     if (loading || error) return;
-    const header =
-      mode === "output"
-        ? [
-            "月份",
-            "每月订单金额",
-            "完工产值金额",
-            "合格件数",
-            "计价件数",
-            "备用件数",
-          ]
-        : [
-            "月份",
-            "完成金额",
-            "材料花费",
-            "外协花费",
-            "其他生产花费",
-            "生产花费合计",
-            "其他经营花费",
-            "预计结余",
-            "核对状态",
-            "订单填写材料费",
-            "订单填写外协费",
-            "订单填写刀具费",
-            "订单填写工装费",
-            "订单填写其他费",
-          ];
-    const rows = summary.months.map((m) =>
-      mode === "output"
-        ? [
-            m.month,
-            m.order_amount,
-            m.output_value,
-            m.qualified_quantity,
-            m.billable_quantity,
-            m.reserve_quantity,
-          ]
-        : [
-            m.month,
-            m.output_value,
-            m.material_cost,
-            m.outsourcing_cost,
-            m.other_production_cost,
-            m.production_cost,
-            m.period_expense,
-            m.operating_profit,
-            m.closing_status === "closed" ? "已核对并锁定" : "可继续补充",
-            m.order_costs?.material,
-            m.order_costs?.outsourcing,
-            m.order_costs?.tool,
-            m.order_costs?.fixture,
-            m.order_costs?.other,
-          ],
-    );
-    const csv =
-      "\ufeff" +
-      [header, ...rows]
-        .map((row) =>
-          row
-            .map((cell) => `"${String(cell ?? "").replace(/"/g, '""')}"`)
-            .join(","),
-        )
-        .join("\r\n");
+    const csv = financeCsv(mode, summary.months);
     const url = URL.createObjectURL(
         new Blob([csv], { type: "text/csv;charset=utf-8" }),
       ),
@@ -200,7 +152,7 @@ export default function Finance({ mode = "overview" }: { mode?: FinanceMode }) {
             </h2>
             <p className="text-sm text-slate-500 mt-1">
               {mode === "output"
-                ? "按合格完工日期查看数量和金额"
+                ? "按下单日期看接单，按合格完工日期看产值"
                 : "用完成金额和已计入费用，了解每月的经营情况"}{" "}
               · 金额单位：元
             </p>
@@ -239,56 +191,37 @@ export default function Finance({ mode = "overview" }: { mode?: FinanceMode }) {
             </button>
           </div>
         </header>
+        <MonthlyPerformance
+          mode={mode}
+          current={currentMonth}
+          month={month}
+          row={selectedMonthSummary}
+          loading={loading || (summary.year !== year && !error)}
+          error={error}
+          busy={panelBusy}
+          onChange={(value) => {
+            setMonth(value);
+            setYear(value.slice(0, 4));
+            setSelectionVersion((v) => v + 1);
+          }}
+        />
         <AccountingGuide mode={mode} />
         {!loading && !error && (
           <>
             <FinanceReadiness summary={summary} month={month} />
-            {!!selectedMonthSummary?.unpriced_items && <UnpricedParts key={month} month={month}
-              count={selectedMonthSummary.unpriced_items} busy={panelBusy} onBusy={setPanelBusy} onSaved={load} />}
+            {!!selectedMonthSummary?.unpriced_items && (
+              <UnpricedParts
+                key={month}
+                month={month}
+                count={selectedMonthSummary.unpriced_items}
+                busy={panelBusy}
+                onBusy={setPanelBusy}
+                onSaved={load}
+              />
+            )}
           </>
         )}
-        {mode === "output" && (
-          <section className="erp-card p-4" aria-label="所选月份金额对比">
-            <label className="erp-label max-w-56">
-              统计月份
-              <input
-                type="month"
-                aria-label="产值统计月份"
-                className="erp-input"
-                value={month}
-                min={`${year}-01`}
-                max={`${year}-12`}
-                disabled={loading || panelBusy}
-                onChange={(e) => {
-                  if (e.target.value.startsWith(year + "-")) {
-                    setMonth(e.target.value);
-                    setSelectionVersion((v) => v + 1);
-                  }
-                }}
-              />
-            </label>
-            <div className="grid grid-cols-2 gap-4 mt-3">
-              {[
-                ["当月订单金额", selectedMonthSummary?.order_amount],
-                ["完工产值金额", selectedMonthSummary?.output_value],
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <p className="text-sm text-slate-500">{label}</p>
-                  <p className="font-bold text-2xl text-blue-800 mt-1">
-                    {loading
-                      ? "读取中…"
-                      : error
-                        ? "未读取"
-                        : financeAmount(value)}
-                  </p>
-                </div>
-              ))}
-            </div>
-            <p className="text-xs text-slate-500 mt-3">
-              下单金额按零件下单日期统计（未填时沿用订单日期）；完工产值按实际合格完工日期统计，可能来自以前月份订单，备用件不计产值。两种金额不相加，均不代表收款。
-            </p>
-          </section>
-        )}
+
         <div className="flex flex-wrap gap-2">
           {mode === "overview" && access?.can_manage_costs && (
             <>
@@ -384,7 +317,7 @@ export default function Finance({ mode = "overview" }: { mode?: FinanceMode }) {
         <section className="erp-card overflow-hidden">
           <header className="px-4 py-3 border-b">
             <h3 className="font-semibold">
-              {mode === "output" ? "每月订单金额与完工产值" : "每月情况"}
+              {mode === "output" ? "每月接单产值与完工产值" : "每月情况"}
             </h3>
             <p className="text-xs text-slate-500 mt-1">
               {mode === "output"

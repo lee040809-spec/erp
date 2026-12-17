@@ -148,12 +148,18 @@ func (r *OrderRepository) GetWithFilters(filters OrderFilters) (OrderListResult,
 	}
 	var processes []models.OrderProcess
 	var summaries map[int64]productionflow.Summary
+	var outside map[int64][]models.OutsideTask
 	err = database.ReadParallel(r.db,
 		func(db *gorm.DB) error {
 			if len(itemIDs) == 0 {
 				return nil
 			}
 			return db.Where("order_item_id IN ? AND corp_id=?", itemIDs, filters.CorpID).Order("sort_order ASC").Find(&processes).Error
+		},
+		func(db *gorm.DB) error {
+			var e error
+			outside, e = LoadOutsideTasks(db, filters.CorpID, itemIDs)
+			return e
 		},
 		func(db *gorm.DB) error {
 			var e error
@@ -177,6 +183,7 @@ func (r *OrderRepository) GetWithFilters(filters OrderFilters) (OrderListResult,
 		it.DeliveryReview = it.DeliveryGap > 0 && (it.Status == models.OrderStatusDelivered || (it.Status == models.OrderStatusCompleted && it.QualifiedQuantity <= 0) || (len(s.Batches) > 0 && due == ""))
 		it.DeliveryOverdue = it.DeliveryGap > 0 && !it.DeliveryReview && due != "" && due < today
 		it.OpenOutsourcing = s.OpenOutsourcing
+		it.Outside = outside[it.ID]
 	}
 	// 6. 组装数据
 	// 构建工序映射

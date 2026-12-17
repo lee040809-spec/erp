@@ -25,7 +25,7 @@ if(name.endsWith('/useOrderDraft'))return {useOrderDraft:()=>({available:null,me
     if (name.endsWith('/useAsyncResource')) return load('hooks/useAsyncResource.ts');
     if (name.endsWith('/supplierTypes')) return load('features/suppliers/supplierTypes.ts');
     if (name.endsWith('/money')) return load('utils/money.ts');
-    if (name.endsWith('/orderSubmission')) return load('features/orders/orderSubmission.ts');
+    if(name.endsWith('/partProgress'))return load('features/orders/partProgress.ts');if(name.endsWith('/orderSubmission')) return load('features/orders/orderSubmission.ts');
     if (name.endsWith('/orderAmounts')) return load('utils/orderAmounts.ts');
     if (name.endsWith('/productionFlow')) return { flowRequest: async (url, method, payload) => { if (method) { lastPayload = payload; writes++; await new Promise(done => { resolveWrite = done; }); return payload; } reads++; return { items: [{ id: 7, name: '供应商测试', active: true }], page: 1, has_more: false, can_manage: true }; } };
     if (name === './api') return { listDrawings: async () => { if (failDrawingRead) throw Error('清单连接失败'); return { drawings: [drawing], can_manage: true, legacy: false, events: [] }; }, setDrawingCurrent: async () => {}, drawingRequest: async () => ({}) };

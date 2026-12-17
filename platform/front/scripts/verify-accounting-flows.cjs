@@ -34,7 +34,23 @@ const workbook={sheets:{s:{cellData:{7:{0:{v:'对账日期：'},3:{v:'2025/7/15�
 const Table=load('features/accounting/FinanceMonthTable.tsx').default;assert.equal(nodes(Table({months:[],mode:'overview',onSelect(){}}),n=>n.type==='th').length,7);assert.equal(nodes(Table({months:[],mode:'output',onSelect(){}}),n=>n.type==='th').length,7);
 const Responsive=load('components/ResponsiveTable.tsx').default;const monthly=Table({months:[{month:'2026-10',output_value:'32',production_cost:'20',period_expense:'5',operating_profit:'7',closing_status:'open'}],mode:'overview',onSelect(){}});const labelled=Responsive(nodes(monthly,n=>n.type===stubs.get('ResponsiveTable'))[0].props);assert.deepEqual(nodes(labelled,n=>n.type==='td').map(n=>n.props['data-label']),['月份','完成金额','生产花费','其他经营花费','预计结余','核对状态','操作']);const labelledCells=nodes(labelled,n=>n.type==='td');assert.equal(new Set(labelledCells.map(cell=>cell.key)).size,labelledCells.length,'flattened fragment cells need unique keys');assert.equal(presentation.financeQuantity('1.250'),'1.25');
 const costsModule=load('features/accounting/PartCostSummary.tsx');const entered=costsModule.orderItemCosts({material_cost:100,tool_cost:10,fixture_cost:20,other_cost:5,processes:[{name:'铣削',is_outsourced:true,outsourcing_fee:'30'},{name:'车削',is_outsourced:false,outsourcing_fee:900},{name:'已移除',is_outsourced:true,deleted_at:'2026-10-01',outsourcing_fee:900},{name:'送货',is_outsourced:true,outsourcing_fee:900}]});assert.equal(entered.outsourcing,30);assert.ok(text(costsModule.default({costs:entered})).includes('165.00'));assert.ok(!text(costsModule.default({costs:entered,showDirect:false})).includes('材料费'));assert.ok(text(costsModule.default({costs:entered,showDirect:false})).replace(/\s/g,'').includes('可见费用小计30.00'));
-const outputRows=Table({months:[{month:'2026-10',order_amount:'1000',output_value:'80',qualified_quantity:'1',billable_quantity:'1',reserve_quantity:'0'}],mode:'output',onSelect(){}});assert.ok(text(outputRows).includes('1,000.00'));assert.ok(text(outputRows).includes('80.00'));assert.ok(text(outputRows).includes('每月订单金额'));assert.ok(text(outputRows).includes('完工产值金额'));
+const outputRows=Table({months:[{month:'2026-10',order_amount:'1000',output_value:'80',qualified_quantity:'1',billable_quantity:'1',reserve_quantity:'0'}],mode:'output',onSelect(){}});assert.ok(text(outputRows).includes('1,000.00'));assert.ok(text(outputRows).includes('80.00'));assert.ok(text(outputRows).includes('接单产值'));assert.ok(text(outputRows).includes('完工产值金额'));
+const {financeCsv}=load('features/accounting/financeCsv.ts');
+for (const mode of ['output','overview']) {
+  const [labels,values]=financeCsv(mode,[{month:'2026-12',order_count:7,order_quantity:851,order_amount:'33.50',output_value:'9.00',operating_profit:'-3.00'}]).slice(1).split('\r\n').map(row=>row.split(',').map(s=>s.slice(1,-1)));
+  assert.equal(labels.length,values.length);
+  assert.equal(values[labels.indexOf('订单件数')],'851');
+  assert.equal(values[labels.findIndex(s=>s.startsWith('接单产值'))],'33.50');
+  assert.equal(values[labels.indexOf(mode==='output'?'完工产值金额':'完成金额')],'9.00');
+  if(mode==='overview')assert.equal(values[labels.indexOf('预计结余')],'-3.00');
+}
+const Performance=load('features/accounting/MonthlyPerformance.tsx').default;
+const demo={month:'2026-12',current:'2026-12',mode:'output',row:{order_count:2,order_quantity:135,order_amount:'450.50',unpriced_items:1,unpriced_quantity:5,output_value:'0.00'}};
+const performanceText=text(Performance(demo));
+for(const label of ['本月接单产值','2 笔订单 · 135 件','450.50','5 件','本月完工产值','0.00'])assert.ok(performanceText.includes(label),label);
+assert.ok(!text(Performance({...demo,month:'2026-09'})).includes('本月接单产值'));
+assert.ok(!text(Performance({...demo,error:'failed'})).includes('450.50'));
+assert.ok(text(Performance({...demo,mode:'overview',row:{operating_profit:'-200.00'}})).includes('-200.00'));
 const Panel=load('components/FinanceReviewPanel.tsx').default,access={can_manage_costs:true,can_import_history:true};
 const review=runner(()=>Panel({year:'2025',month:'2025-09',selectionVersion:0,onImported(){},access,mode:'overview'}));review.render();let tree=await settle(review);assert.equal(field(tree,'明细月份').props.value,'2025-09');assert.ok(!button(tree,'漏记待补列表'));
 let checkbox=nodes(tree,n=>n.type==='input'&&n.props.type==='checkbox')[0];checkbox.props.onChange({target:{checked:true}});tree=review.render();assert.equal(nodes(tree,n=>n.type==='input'&&n.props.type==='checkbox')[0].props.checked,true);field(tree,'明细月份').props.onChange({target:{value:'2025-10'}});review.render();tree=await settle(review);assert.equal(nodes(tree,n=>n.type==='input'&&n.props.type==='checkbox')[0].props.checked,false,'New month must require a fresh review');

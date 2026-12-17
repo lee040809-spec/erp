@@ -36,11 +36,16 @@ func processNodes(p models.OrderProcess) string {
 }
 
 func RecordProcessTimeEvent(tx *gorm.DB, before, after models.OrderProcess, actor int64, source, reason string) error {
-	previous, next := processNodes(before), processNodes(after)
-	if previous == next {
+	event := processEvent(before, after, actor, source, reason)
+	if event.BeforeNodes == event.AfterNodes {
 		return nil
 	}
-	return tx.Create(&models.ProcessTimeEvent{CorpID: after.CorpID, OrderItemID: after.OrderItemID, ProcessID: after.ID, BeforeNodes: previous, AfterNodes: next, CreatedBy: actor, Source: source, Reason: reason, CreatedAt: time.Now()}).Error
+	return tx.Create(&event).Error
+}
+
+func processEvent(before, after models.OrderProcess, actor int64, source, reason string) models.ProcessTimeEvent {
+	previous, next := processNodes(before), processNodes(after)
+	return models.ProcessTimeEvent{CorpID: after.CorpID, OrderItemID: after.OrderItemID, ProcessID: after.ID, BeforeNodes: previous, AfterNodes: next, CreatedBy: actor, Source: source, Reason: reason, CreatedAt: time.Now()}
 }
 
 // Repeated status requests preserve the original timestamp; pending historical completions keep unknown starts.

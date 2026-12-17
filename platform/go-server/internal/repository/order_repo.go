@@ -124,14 +124,14 @@ func (r *OrderRepository) CreateWithReceipt(order *models.Order, items []models.
 }
 
 type OrderUpdateOptions struct {
-	EditToken            string
-	Removed, Unchanged   []int64
-	Verify               bool
-	ActorID              int64
-	TaxProvided          map[int64]bool
-	UnitPriceProvided    map[int64]bool
-	ProtectAmounts       bool
-	ProcessPlansProvided map[int64]bool
+	EditToken                      string
+	Removed, Unchanged, WholeParts []int64
+	Verify                         bool
+	ActorID                        int64
+	TaxProvided                    map[int64]bool
+	UnitPriceProvided              map[int64]bool
+	ProtectAmounts                 bool
+	ProcessPlansProvided           map[int64]bool
 }
 
 func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, options ...OrderUpdateOptions) error {
@@ -166,6 +166,14 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 		for _, it := range oldItems {
 			oldByID[it.ID] = it
 		}
+		if len(options) > 0 && len(options[0].WholeParts) > 0 {
+			if !options[0].Verify {
+				return ErrOrderScope
+			}
+			if err := enableWholeParts(tx, existing, oldByID, options[0]); err != nil {
+				return err
+			}
+		}
 		// 更新订单基本信息
 		if err := tx.Model(order).Updates(map[string]interface{}{
 			"customer_id":         order.CustomerID,
@@ -192,6 +200,9 @@ func (r *OrderRepository) Update(order *models.Order, items []models.OrderItem, 
 			// 收集前端传来的订单项ID
 			newItemIDs := make(map[int64]bool)
 			if len(options) > 0 && options[0].Verify {
+				for _, id := range options[0].WholeParts {
+					newItemIDs[id] = true
+				}
 				for _, id := range options[0].Unchanged {
 					newItemIDs[id] = true
 				}

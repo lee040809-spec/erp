@@ -128,12 +128,12 @@ func verifyItemSet(ids []int64, items []models.OrderItem, op OrderUpdateOptions)
 			return ErrOrderDetail
 		}
 	}
-	for _, id := range op.Unchanged {
+	for _, id := range append(append([]int64{}, op.Unchanged...), op.WholeParts...) {
 		if !consume(id) {
 			return ErrOrderDetail
 		}
 	}
-	if len(keep) != 0 || len(items)+len(op.Unchanged) == 0 {
+	if len(keep) != 0 || len(items)+len(op.Unchanged)+len(op.WholeParts) == 0 {
 		return ErrOrderDetail
 	}
 	return nil

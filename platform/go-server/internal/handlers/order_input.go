@@ -67,6 +67,9 @@ func orderRequestItems(input []CreateOrderItemRequest, create bool) ([]models.Or
 				PlannedEndAt:   plannedEnd,
 			}
 		}
+		if err := models.ValidateWholePart(processes); err != nil {
+			return nil, fmt.Errorf("第%d项：%w", i+1, err)
+		}
 		var itemID, orderID int64
 		if reqItem.ID != nil {
 			itemID = *reqItem.ID

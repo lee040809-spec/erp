@@ -46,6 +46,7 @@ type Order struct {
 func (Order) TableName() string { return "orders" }
 
 type OrderItem struct {
+	Outside             []OutsideTask        `gorm:"-" json:"outside,omitempty"`
 	DeliveryReview      bool                 `gorm:"-" json:"delivery_review"`
 	DeliveryOverdue     bool                 `gorm:"-" json:"delivery_overdue"`
 	DeliveryPlan        []DeliveryBatchInput `gorm:"-" json:"delivery_plan,omitempty"`

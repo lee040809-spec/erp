@@ -1,6 +1,7 @@
 package outsourcing
 
 import (
+	"database/sql"
 	"errors"
 	"gorm.io/gorm"
 	"machining-erp/internal/models"
@@ -55,6 +56,7 @@ func saveOrder(db *gorm.DB, corp, actor, id int64, in OrderInput, token string) 
 	if in.Scope == "full" && (in.Quantity <= 0 || in.Quantity > 2147483647 || !decimal(in.UnitPrice, 4)) {
 		return out, errors.New("请填写整套工序外协数量与非负单件总价")
 	}
+	// LockItem first locates the parent. Re-read the route after waiting for concurrent order edits.
 	e = db.Transaction(func(tx *gorm.DB) error {
 		item, e := productionflow.LockItem(tx, corp, in.ItemID)
 		if e != nil {
@@ -139,6 +141,16 @@ func saveOrder(db *gorm.DB, corp, actor, id int64, in OrderInput, token string) 
 		}
 		if len(ps) == 0 || len(ps) > 50 {
 			return errors.New("请先录入零件生产工序（最多50道）")
+		}
+		if models.WholePartRoute(ps) {
+			if in.Scope != "full" {
+				return errors.New("全工序外协请按整件下单")
+			}
+			// Start the quantity ledger atomically with the first supplier order.
+			// Activation does not report any production, receipt or dispatch.
+			if e = productionflow.Activate(tx, item, nil, actor); e != nil {
+				return e
+			}
 		}
 		selected := map[int64]OrderLineInput{}
 		if in.Scope == "full" {
@@ -234,7 +246,7 @@ func saveOrder(db *gorm.DB, corp, actor, id int64, in OrderInput, token string) 
 		}
 		out.EditToken = OrderToken(out)
 		return nil
-	})
+	}, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	return out, e
 }
 func CancelOrder(db *gorm.DB, corp, id int64) error {

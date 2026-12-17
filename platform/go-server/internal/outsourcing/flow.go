@@ -131,6 +131,9 @@ func Dispatch(db *gorm.DB, corp, actor int64, in DispatchInput) (models.Outsourc
 		if e = tx.Where("id=? AND corp_id=? AND order_item_id=? AND is_outsourced=1 AND name<>'送货'", in.ProcessID, corp, item.ID).Take(&p).Error; e != nil {
 			return errors.New("请选择当前零件的外协生产工序")
 		}
+		if p.Name == models.WholePartStep && scope != "full" {
+			return errors.New("全工序外协请先下单，再从外协订单发出")
+		}
 		// Dispatch may span delivery plans. A selected plan narrows cost allocation, not the shared route.
 		if in.BatchID != nil {
 			if _, e = productionflow.BatchScope(tx, corp, item.ID, in.BatchID); e != nil {

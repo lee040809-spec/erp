@@ -7,19 +7,25 @@ import (
 
 // Order-entry amounts are a reference, separate from posted costs and profit.
 type orderMonthAmounts struct {
-	Month       string
-	Unpriced    int64
-	Amount      string
-	Material    string
-	Outsourcing string
-	Tool        string
-	Fixture     string
-	Other       string
+	Month            string
+	Unpriced         int64
+	OrderCount       int64
+	OrderQuantity    int64
+	UnpricedQuantity int64
+	Amount           string
+	Material         string
+	Outsourcing      string
+	Tool             string
+	Fixture          string
+	Other            string
 }
 
 func loadOrderMonthAmounts(db *gorm.DB, corp int64, start, end string) ([]orderMonthAmounts, error) {
 	rows := []orderMonthAmounts{}
 	err := db.Raw(`SELECT DATE_FORMAT(COALESCE(i.start_date,o.start_date),'%Y-%m') AS month,
+ COUNT(DISTINCT i.order_id) AS order_count,
+ SUM(i.quantity) AS order_quantity,
+ SUM(CASE WHEN COALESCE(i.unit_price,0)=0 THEN i.quantity ELSE 0 END) AS unpriced_quantity,
  SUM(CASE WHEN COALESCE(i.unit_price,0)=0 THEN 1 ELSE 0 END) AS unpriced,
  CAST(SUM(ROUND(i.quantity*COALESCE(i.unit_price,0),2)) AS CHAR) AS amount,
  CAST(SUM(COALESCE(i.material_cost,0)) AS CHAR) AS material,

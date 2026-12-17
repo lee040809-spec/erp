@@ -24,7 +24,12 @@ func (h *ProductionWorkbenchHandler) List(c *gin.Context) {
 	page, size, offset := boundedPage(c, 20)
 	today := productionflow.Today()
 	view := c.DefaultQuery("view", "all")
-	base, baseArgs := workbenchBase(corp, view)
+	mode, search := c.Query("route"), strings.TrimSpace(c.Query("search"))
+	if mode != "" && mode != "full" && mode != "workshop" {
+		response.BadRequest(c, response.CodeInvalidRequest, "加工方式无效")
+		return
+	}
+	base, baseArgs := scopedWorkbench(corp, view, mode, search)
 	type counts struct {
 		View   string `gorm:"column:metric_key" json:"-"`
 		Orders int64  `json:"orders"`
@@ -45,7 +50,7 @@ func (h *ProductionWorkbenchHandler) List(c *gin.Context) {
 			metricArgs = append(metricArgs, today, today, today)
 		}
 	}
-	metricBase, metricBaseArgs := workbenchBase(corp, "all")
+	metricBase, metricBaseArgs := scopedWorkbench(corp, "all", mode, search)
 	metricArgs = append(metricArgs, metricBaseArgs...)
 	metricResult, metricErr := h.db.Raw("SELECT "+strings.Join(metricSQL, ",")+metricBase, metricArgs...).Rows()
 	if metricErr != nil {
@@ -88,15 +93,9 @@ func (h *ProductionWorkbenchHandler) List(c *gin.Context) {
 		args = append(args, today)
 	}
 
-	if search := strings.TrimSpace(c.Query("search")); search != "" {
-		base += " AND (o.order_number LIKE ? OR o.customer_name LIKE ? OR o.customer_short_name LIKE ? OR i.part_name LIKE ? OR i.part_number LIKE ?)"
-		for n := 0; n < 5; n++ {
-			args = append(args, "%"+search+"%")
-		}
-	}
 	var summary counts
 	_, metricView := metrics[view]
-	if strings.TrimSpace(c.Query("search")) == "" && metricView {
+	if metricView {
 		summary = metrics[view]
 	} else {
 		if err := h.db.Raw("SELECT COUNT(DISTINCT o.id) AS orders,COUNT(*) AS items,COALESCE(SUM(i.quantity),0) AS pieces"+base, args...).Scan(&summary).Error; err != nil {
@@ -130,7 +129,7 @@ func (h *ProductionWorkbenchHandler) List(c *gin.Context) {
 		DeliveryOverdue    bool                       `json:"delivery_overdue"`
 		AvailableDelivery  float64                    `json:"available_delivery"`
 		NextDue            string                     `json:"next_due"`
-		Outside            []outsideTask              `gorm:"-" json:"outside,omitempty"`
+		Outside            []models.OutsideTask       `gorm:"-" json:"outside,omitempty"`
 		DeliveryGap        float64                    `json:"delivery_gap"`
 		ScrapQuantity      int                        `json:"scrap_quantity"`
 		QualifiedQuantity  float64                    `json:"qualified_quantity"`
@@ -168,7 +167,7 @@ func (h *ProductionWorkbenchHandler) List(c *gin.Context) {
 		ids = append(ids, r.ItemID)
 	}
 	processes := []models.OrderProcess{}
-	var outside map[int64][]outsideTask
+	var outside map[int64][]models.OutsideTask
 	var deliveries map[int64]repository.DeliverySummary
 	var flows map[int64]productionflow.Summary
 	err = database.ReadParallel(h.db.WithContext(c.Request.Context()),
@@ -187,7 +186,11 @@ func (h *ProductionWorkbenchHandler) List(c *gin.Context) {
 			deliveries, e = repository.LoadDeliverySummaries(db, corp, ids)
 			return e
 		},
-		func(db *gorm.DB) error { var e error; outside, e = loadOutsideTasks(db, corp, ids); return e },
+		func(db *gorm.DB) error {
+			var e error
+			outside, e = repository.LoadOutsideTasks(db, corp, ids)
+			return e
+		},
 		func(db *gorm.DB) error { var e error; flows, e = productionflow.Summaries(db, corp, ids); return e },
 	)
 	if err != nil {

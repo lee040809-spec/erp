@@ -27,6 +27,9 @@ func Activate(tx *gorm.DB, item models.OrderItem, baseline []models.ProcessBasel
 	if len(ps) == 0 {
 		return errors.New("请先设置至少一道生产工序")
 	}
+	if len(baseline) > 0 && models.WholePartRoute(ps) {
+		return errors.New("全工序外协请登记真实发出与回厂，不能手工填写历史数量")
+	}
 	var confirmed int
 	if err = tx.Table("production_completions").Where("corp_id=? AND order_item_id=? AND status='confirmed'", item.CorpID, item.ID).Select("CAST(COALESCE(SUM(qualified_quantity),0) AS SIGNED)").Scan(&confirmed).Error; err != nil {
 		return err

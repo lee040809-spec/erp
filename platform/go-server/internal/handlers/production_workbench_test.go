@@ -131,6 +131,14 @@ func TestWorkbenchTemporaryTables(t *testing.T) {
 			t.Fatal("outsourced search does not match its category")
 		}
 	}
+	exec("UPDATE order_processes SET name='全工序外协（成品）',status='pending' WHERE id=1")
+	for url, want := range map[string]float64{"/?route=full&view=needs_order": 1, "/?route=full&view=unassigned": 0, "/?route=workshop&search=TEST": 0, "/?route=full&search=LATE": 0, "/?route=full&view=legacy_outsource": 0} {
+		data := call(h.List, "", url, "admin", 200)["data"].(map[string]interface{})
+		if data["total"] != want {
+			t.Fatal("incorrect supplier scope", url, data["total"])
+		}
+	}
+	exec("UPDATE order_processes SET name='加工',status='processing' WHERE id=1")
 	// Pending external work belongs to the current category; completed and delivery steps do not.
 	exec("UPDATE order_processes SET status='pending' WHERE id=1")
 	if call(h.List, "", "/?view=legacy_outsource", "admin", 200)["data"].(map[string]interface{})["total"] != float64(1) {

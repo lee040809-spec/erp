@@ -180,6 +180,40 @@ func TestOutsourcingOrdersIntegrationTemporaryTables(t *testing.T) {
 	_, e = outsourcing.DispatchOrder(db, 99, oa.ID, 1, outsourcing.OrderDispatchInput{})
 	fail(e)
 
+	// A whole part uses the existing dispatch and return ledger without manual activation.
+	finished, oldSteps := newItem("WHOLE-PART")
+	var source models.Order
+	check(db.Where("id=?", finished.OrderID).Take(&source).Error)
+	parts, err := repo.GetWithFilters(repository.OrderFilters{CorpID: 0, Page: 1, PageSize: 100})
+	check(err)
+	for _, o := range parts.Orders {
+		if o.ID == source.ID {
+			source.EditToken = o.EditToken
+		}
+	}
+	if source.EditToken == "" {
+		t.Fatal("missing edit token")
+	}
+	opt := repository.OrderUpdateOptions{Verify: true, ActorID: 1, WholeParts: []int64{finished.ID}, EditToken: source.EditToken}
+	check(repo.Update(&source, []models.OrderItem{}, opt))
+	fail(repo.Update(&source, []models.OrderItem{}, opt))
+	var active []models.OrderProcess
+	check(db.Where("order_item_id=?", finished.ID).Order("sort_order,id").Find(&active).Error)
+	if len(active) != 2 || active[0].Name != models.WholePartStep || active[1].Name != "送货" || active[0].ID == oldSteps[0].ID {
+		t.Fatal("invalid whole-part route")
+	}
+	_, e = create(finished, "selected", "forbid-selected", a.ID, 0, []outsourcing.OrderLineInput{{ProcessID: active[0].ID, Quantity: 1, UnitPrice: "1"}})
+	fail(e)
+	book, e := create(finished, "full", "finished-book", a.ID, 1000, nil)
+	check(e)
+	out, e := send(book, nil, 1000, "finished-send")
+	check(e)
+	check(outsourcing.Receive(db, 0, out.ID, 1, outsourcing.ReturnInput{Kind: "return", Good: 980, Rework: 20, Date: today, Notes: "质检", RequestID: "finished-return"}))
+	state, e := productionflow.Read(db, 0, finished.ID)
+	check(e)
+	if !state.Tracking || state.AvailableCompletion != 980 {
+		t.Fatal("supplier receipt must not count rejected pieces", state.AvailableCompletion)
+	}
 	whole, route := newItem("FULL-ROUTE")
 	fo, e := create(whole, "full", "book-full", a.ID, 1000, nil)
 	check(e)

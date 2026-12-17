@@ -15,6 +15,10 @@ func guardRouteChange(tx *gorm.DB, corp, item int64, incoming []models.OrderProc
 	if err := tx.Where("corp_id=? AND order_item_id=?", corp, item).Order("sort_order,id").Find(&old).Error; err != nil {
 		return err
 	}
+	if err := models.ValidateWholePart(incoming); err != nil {
+		return err
+	}
+	before, after := models.WholePartRoute(old), models.WholePartRoute(incoming)
 	oldByID := map[int64]models.OrderProcess{}
 	for _, p := range old {
 		oldByID[p.ID] = p
@@ -83,6 +87,28 @@ func guardRouteChange(tx *gorm.DB, corp, item int64, incoming []models.OrderProc
 			linked[p.OrderProcessID] = true
 		}
 	}
+	if before || after {
+		if before != after {
+			// Do not replace an established route, even via the archive endpoint.
+			if tracked || len(linked) > 0 || len(history) > 0 {
+				return errors.New("全工序外协方式不能切换，已存在数量跟踪或外协记录")
+			}
+			for _, p := range old {
+				if p.Name != "送货" && (p.Status != "pending" || p.ActualStartAt != nil || p.ActualEndAt != nil || p.OutsourcingFee != 0) {
+					return errors.New("全工序外协方式不能切换，已有加工记录或工序费用")
+				}
+			}
+		}
+		for _, p := range old {
+			n, kept := next[p.ID]
+			if p.Name == models.WholePartStep && after && (!kept || n.Name != p.Name || n.Status != p.Status) {
+				return errors.New("全工序外协进度由发出与回厂登记维护")
+			}
+			if kept && (p.Name == models.WholePartStep) != (n.Name == models.WholePartStep) {
+				return errors.New("全工序外协请在订单中切换加工方式")
+			}
+		}
+	}
 	// Completed external transactions retain historical references. Only outstanding supply blocks removal.
 	busyExternal := map[int64]bool{}
 	var reserved []int64
@@ -145,6 +171,9 @@ func guardRouteChange(tx *gorm.DB, corp, item int64, incoming []models.OrderProc
 	var confirmed int64
 	if err := tx.Table("production_completions").Where("corp_id=? AND order_item_id=? AND status='confirmed'", corp, item).Count(&confirmed).Error; err != nil {
 		return err
+	}
+	if before != after && confirmed > 0 {
+		return errors.New("全工序外协方式不能切换，已有合格记录")
 	}
 	if confirmed > 0 {
 		var previousLast, nextLast int64

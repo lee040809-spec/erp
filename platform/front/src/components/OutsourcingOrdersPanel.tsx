@@ -1,3 +1,4 @@
+import {isWhole} from '../features/orders/partProgress';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { FlowData } from '../types/productionFlow';
 import type { OutsourcingOrder, OutsourcingOrderLine, OutsourcingOrderPage } from '../types/outsourcingOrder';
@@ -29,7 +30,7 @@ export default function OutsourcingOrdersPanel({data,onChanged,onBusyChange}:{da
   setSendDate(flowToday());setSendExpected(flowDate(order.expected_return_date)<flowToday()?flowToday():flowDate(order.expected_return_date));setSendNotes('');setError('');
  };
  return <section className="space-y-3">
-  <div className="flex flex-wrap justify-between gap-2"><div><h3 className="font-bold text-sm">外协订单 · 先下单，再发出</h3><p className="text-xs text-slate-500 mt-1">前道未开工也可下单。同一道工序可分别向多个供应商下单，合计预留不能超过投产余量。</p></div><button type="button" className="erp-btn" onClick={()=>setManage(v=>!v)}>{manage?'收起供应商资料':'管理供应商资料'}</button></div>
+  <div className="flex flex-wrap justify-between gap-2"><div><h3 className="font-bold text-sm">外协订单 · 先下单，再发出</h3><p className="text-xs text-slate-500 mt-1">{isWhole(data.flow.processes)?"整件下单，按供应商登记发出和回厂。下单后不会自动报工。":"前道未开工也可下单。同一道工序可分别向多个供应商下单，合计预留不能超过投产余量。"}</p></div><button type="button" className="erp-btn" onClick={()=>setManage(v=>!v)}>{manage?'收起供应商资料':'管理供应商资料'}</button></div>
   {manage&&<div className="erp-card p-3"><OutsourcingSuppliers embedded/><button className="erp-btn mt-3" onClick={()=>{setManage(false);setRefresh(n=>n+1)}}>完成资料维护，刷新供应商选项</button></div>}
   {data.can_manage&&<OutsourcingOrderEditor onBusyChange={editorBusyChanged} key={editing?.id||'new'} data={data} refresh={refresh} initial={editing||undefined} defaultOpen={!orders.items.length} onClose={()=>setEditing(null)} onSaved={async()=>{await load();await onChanged();setMessage(editing?'外协工序及下单信息已修改，预留数量已同步。':'外协订单已保存。')}}/>}
   {orders.items.map(o=><article key={o.id} className="erp-card p-3 space-y-2"><div className="flex flex-wrap justify-between gap-2"><strong className="text-sm">{o.supplier_name} · {o.scope==='full'?'整套工序外协':'指定工序外协'}</strong><span className={`text-xs ${o.status==='cancelled'?'text-slate-400':'text-violet-700'}`}>{labels[o.status]||o.status}</span></div><p className="text-xs text-slate-500 break-all">{o.order_no} · 下单 {flowDate(o.order_date)} · 要求回厂 {flowDate(o.expected_return_date)}</p>

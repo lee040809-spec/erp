@@ -1,3 +1,4 @@
+import { isWhole } from "../features/orders/partProgress";
 import PartPricingPanel from "../features/accounting/PartPricingPanel";
 import WorkflowTabs from "../features/production-records/WorkflowTabs";
 import DrawingButton from "../features/drawings/DrawingButton";
@@ -101,7 +102,9 @@ export default function PartWorkflowModal(p: Props) {
         setError("");
         if (firstLoad.current) {
           firstLoad.current = false;
-          if (!p.initialStep)
+          if (p.initialStep === "process" && isWhole(current.flow.processes))
+            navigate("outsourcing");
+          else if (!p.initialStep)
             navigate(
               nextPartAction(
                 current,
@@ -159,6 +162,7 @@ export default function PartWorkflowModal(p: Props) {
             : !!Number(businessItem.price_ready),
         )
       : null;
+  const whole = isWhole(data?.flow.processes);
   const completeReady =
     data &&
     (data.flow.tracking
@@ -284,7 +288,12 @@ export default function PartWorkflowModal(p: Props) {
                   </button>
                 </div>
               )}
-              <WorkflowTabs step={step} busy={busy} navigate={navigate} />
+              <WorkflowTabs
+                whole={whole}
+                step={step}
+                busy={busy}
+                navigate={navigate}
+              />
               {businessItem?.price_ready !== undefined &&
                 !Number(businessItem.price_ready) && (
                   <PartPricingPanel
@@ -296,75 +305,78 @@ export default function PartWorkflowModal(p: Props) {
                 )}
               <p className="px-5 pt-2 text-xs text-slate-500">
                 当前方式：
-                {data.flow.tracking
-                  ? "按数量跟踪（前道部分完工后，后道即可开工）"
-                  : "按工序状态记录（合格数量另行确认）"}
+                {whole
+                  ? "全工序外协 · 直接跟进下单、发出和成品回厂，不排厂内工期"
+                  : data.flow.tracking
+                    ? "按数量跟踪（前道部分完工后，后道即可开工）"
+                    : "按工序状态记录（合格数量另行确认）"}
               </p>
               {notice && (
                 <p role="status" className="px-5 py-2 text-sm text-emerald-700">
                   {notice}
                 </p>
               )}
-              {panel(
-                "process",
-                <>
-                  <h4 className="font-semibold px-5 pt-4">
-                    选择工序，安排日期或登记实际加工
-                  </h4>
-                  {data.flow.tracking && (
-                    <div className="p-5">
-                      <ProcessQuantityPanel
-                        data={data}
-                        initialProcess={p.processId}
-                        onBusyChange={busyHandlers.quantity}
-                        onChanged={() => changed("process")}
-                        onOutsourcing={() => navigate("outsourcing")}
-                      />
-                    </div>
-                  )}
-                  <ProcessTimelineModal
-                    embedded
-                    itemId={p.itemId}
-                    partName={item.part_name}
-                    orderNumber={p.order.order_number}
-                    dueDate={item.due_date}
-                    processId={p.processId}
-                    initialMode={p.initialMode}
-                    quantityTracking={data.flow.tracking}
-                    refreshKey={timelineRevision}
-                    onBusyChange={busyHandlers.timeline}
-                    onClose={close}
-                    onChanged={() => changed("process", true)}
-                  />
-                  <details className="erp-card m-5 p-4">
-                    <summary className="cursor-pointer font-semibold text-sm">
-                      负责人 / 设备 / 投产数量 / 受阻原因
-                    </summary>
-                    <div className="mt-4">
-                      <PartPlanningPanel
-                        data={data}
-                        onBusyChange={busyHandlers.planning}
-                        onChanged={() => changed("process")}
-                      />
-                    </div>
-                  </details>
-                  {!data.flow.tracking && (
-                    <details className="erp-card m-5 p-4">
-                      <summary className="cursor-pointer font-semibold text-sm">
-                        需要按工序数量报工或分批生产？核对历史数量后启用
-                      </summary>
-                      <div className="mt-4">
+              {!whole &&
+                panel(
+                  "process",
+                  <>
+                    <h4 className="font-semibold px-5 pt-4">
+                      选择工序，安排日期或登记实际加工
+                    </h4>
+                    {data.flow.tracking && (
+                      <div className="p-5">
                         <ProcessQuantityPanel
                           data={data}
+                          initialProcess={p.processId}
                           onBusyChange={busyHandlers.quantity}
                           onChanged={() => changed("process")}
                           onOutsourcing={() => navigate("outsourcing")}
                         />
                       </div>
+                    )}
+                    <ProcessTimelineModal
+                      embedded
+                      itemId={p.itemId}
+                      partName={item.part_name}
+                      orderNumber={p.order.order_number}
+                      dueDate={item.due_date}
+                      processId={p.processId}
+                      initialMode={p.initialMode}
+                      quantityTracking={data.flow.tracking}
+                      refreshKey={timelineRevision}
+                      onBusyChange={busyHandlers.timeline}
+                      onClose={close}
+                      onChanged={() => changed("process", true)}
+                    />
+                    <details className="erp-card m-5 p-4">
+                      <summary className="cursor-pointer font-semibold text-sm">
+                        负责人 / 设备 / 投产数量 / 受阻原因
+                      </summary>
+                      <div className="mt-4">
+                        <PartPlanningPanel
+                          data={data}
+                          onBusyChange={busyHandlers.planning}
+                          onChanged={() => changed("process")}
+                        />
+                      </div>
                     </details>
-                  )}
-                </>,
-              )}
+                    {!data.flow.tracking && (
+                      <details className="erp-card m-5 p-4">
+                        <summary className="cursor-pointer font-semibold text-sm">
+                          需要按工序数量报工或分批生产？核对历史数量后启用
+                        </summary>
+                        <div className="mt-4">
+                          <ProcessQuantityPanel
+                            data={data}
+                            onBusyChange={busyHandlers.quantity}
+                            onChanged={() => changed("process")}
+                            onOutsourcing={() => navigate("outsourcing")}
+                          />
+                        </div>
+                      </details>
+                    )}
+                  </>,
+                )}
               {panel(
                 "completion",
                 <div className="p-5 space-y-3">
@@ -384,15 +396,19 @@ export default function PartWorkflowModal(p: Props) {
                     </p>
                   ) : !completeReady ? (
                     <div className="bg-amber-50 p-4 rounded-xl text-sm">
-                      {data.flow.tracking
-                        ? "末道工序尚无可确认的完工数量，请先登记末道本次完工数量。"
-                        : "生产工序尚未全部完成，请先登记或更正实际加工记录。"}
+                      {whole
+                        ? "请先在外协中登记发出与回厂质检。只有回厂验收通过且未确认的件数可以登记。"
+                        : data.flow.tracking
+                          ? "末道工序尚无可确认的完工数量，请先登记末道本次完工数量。"
+                          : "生产工序尚未全部完成，请先登记或更正实际加工记录。"}
                       <button
                         type="button"
                         className="erp-btn ml-2"
-                        onClick={() => navigate("process")}
+                        onClick={() =>
+                          navigate(whole ? "outsourcing" : "process")
+                        }
                       >
-                        办理加工
+                        {whole ? "办理外协" : "办理加工"}
                       </button>
                     </div>
                   ) : data.flow.tracking ? (
@@ -476,10 +492,12 @@ export default function PartWorkflowModal(p: Props) {
                 "outsourcing",
                 <div className="p-5">
                   <p className="text-sm text-slate-500 mb-4">
-                    下单 → 发出 → 回厂 / 不合格处理 → 对账入账 →
-                    费用分摊。可以在前道未开工时下单。
+                    下单 → 发出 → 回厂 / 不合格处理 → 对账入账 → 费用分摊。
+                    {whole
+                      ? "下单后自动启用数量跟踪，发出时无需逐道选择工序。"
+                      : "可以在前道未开工时下单。"}
                   </p>
-                  {!data.flow.tracking && (
+                  {!whole && !data.flow.tracking && (
                     <button
                       type="button"
                       className="erp-btn mb-3"

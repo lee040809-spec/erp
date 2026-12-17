@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import {
   buildOrderSubmission,
+  markModeOnly,
   submissionID,
   trackEdits,
   withDelivery,
@@ -34,6 +35,19 @@ const part: OrderItem = {
   total_price: 12,
   processes: [shipment, cut],
 };
+import {
+  isWhole,
+  lockReason,
+  matchPart,
+  progress,
+  setWhole,
+} from "../src/features/orders/partProgress";
+const unsavedWhole = setWhole(part, true);
+const reverted = setWhole({ ...unsavedWhole, quantity: 17 }, false);
+assert.deepEqual(reverted.processes, part.processes);
+assert.equal(reverted.quantity, 17);
+const savedWhole = JSON.parse(JSON.stringify(unsavedWhole));
+assert.deepEqual(setWhole(savedWhole, false).processes, [shipment]);
 const other = { ...part, id: 8 };
 const before: Partial<Order> = {
   id: 2,
@@ -100,4 +114,85 @@ user = { id: 2, corp_id: 0 };
 assert.equal(reportMonth(), "");
 console.log(
   "PASS: revision, explicit deletes, partial edits, cutting dimensions, delivery, retry ID, company/user month isolation.",
+);
+
+const hundred = Array.from({ length: 124 }, (_, n) => ({
+  ...part,
+  id: n + 1,
+  part_name: "模拟 " + (n + 1),
+  part_number: "XM-" + n,
+}));
+const large = {
+  id: 1,
+  edit_token: "original",
+  items: hundred,
+  unchanged_item_ids: hundred.map((i) => i.id),
+};
+const picked = hundred.map((p, n) => {
+  if (n % 3 === 1) return p;
+  const next = setWhole(p, true);
+  markModeOnly(next);
+  return next;
+});
+const batch = trackEdits(large, { ...large, items: picked });
+const result = buildOrderSubmission(batch);
+assert.equal(result.whole_part_ids.length, 83);
+assert.equal(result.unchanged_item_ids?.length, 41);
+assert.equal(result.items.length, 0);
+const mixed = trackEdits(batch, {
+  ...batch,
+  items: picked.map((p, n) => (n === 0 ? { ...p, quantity: 42 } : p)),
+});
+const result2 = buildOrderSubmission(mixed);
+assert.equal(result2.whole_part_ids.length, 82);
+assert.equal(result2.items[0].quantity, 42);
+assert.equal(result2.items[0].processes[1].id, shipment.id);
+assert.ok(isWhole(result2.items[0].processes));
+assert.equal(
+  buildOrderSubmission(JSON.parse(JSON.stringify(batch))).items.length,
+  83,
+);
+assert.equal(progress(picked[0]).label, "待下单");
+assert.ok(matchPart(picked[40], "XM-40"));
+assert.equal(isWhole([{ ...cut, is_outsourced: true }]), false);
+for (const lock of [
+  { qualified_quantity: 2 },
+  { delivered_quantity: 1 },
+  { flow_tracking: true },
+  { processes: [{ ...cut, outsourcing_fee: 23 }] },
+]) {
+  const old = { ...part, ...lock };
+  assert.ok(lockReason(old));
+  assert.equal(setWhole(old, true), old);
+}
+const ext = {
+  supplier: "测试厂",
+  stage: "pending",
+  qty: 0,
+  waiting: 10,
+  accepted: 0,
+  expected: "2026-12-20",
+};
+const outside = (changes: Partial<typeof ext>, q = 0) =>
+  progress({
+    ...picked[0],
+    outside: [{ ...ext, ...changes }],
+    qualified_quantity: q,
+  });
+assert.equal(outside({}).label, "待发出");
+assert.equal(
+  outside({ stage: "dispatched", qty: 10, waiting: 0 }).label,
+  "待回厂",
+);
+assert.equal(outside({ stage: "returned", waiting: 2 }).label, "不合格待处理");
+assert.equal(
+  outside({ stage: "returned", accepted: 10, waiting: 0 }).step,
+  "completion",
+);
+assert.equal(
+  outside({ stage: "returned", accepted: 10, waiting: 0 }, 10).step,
+  "delivery",
+);
+console.log(
+  "PASS: 124 parts, 83 whole-part orders, mixed edits, history locks and supplier progress.",
 );

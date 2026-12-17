@@ -1,4 +1,4 @@
-import type { Order, OrderProcess } from "../../types";
+import type { Order, OrderProcess, OrderItem } from "../../types";
 
 export function submissionID() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) =>
@@ -18,6 +18,13 @@ export function withDelivery(steps: OrderProcess[] = []): OrderProcess[] {
       status: "pending" as const,
     },
   ].map((step, i) => ({ ...step, sort_order: i }));
+}
+
+// Only untouched existing lines can use the small, ID-only mode change.
+// Another edit or a restored draft uses normal line validation and saving.
+const modeOnly = new WeakSet<OrderItem>();
+export function markModeOnly(part: OrderItem) {
+  modeOnly.add(part);
 }
 
 // A draft carries its original revision. Never silently attach a fresh revision
@@ -45,8 +52,15 @@ export function buildOrderSubmission(order: Partial<Order>) {
   if (!order.id && !order.request_id)
     throw new Error("缺少本次提交标识，请重新打开新建订单");
   const skip = new Set(order.id ? order.unchanged_item_ids : []);
+  const whole = order.id
+    ? parts.flatMap((p) =>
+        p.id && !skip.has(p.id) && modeOnly.has(p) ? [p.id] : [],
+      )
+    : [];
+  for (const id of whole) skip.add(id);
   return {
     ...order,
+    whole_part_ids: whole,
     order_number: order.order_number?.trim() || "",
     start_date: order.start_date || parts.find((p) => p.start_date)?.start_date,
     due_date: order.due_date || parts.find((p) => p.due_date)?.due_date,

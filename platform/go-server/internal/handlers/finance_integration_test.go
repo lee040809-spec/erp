@@ -129,6 +129,9 @@ func TestFinanceIntegrationTemporaryTables(t *testing.T) {
 		m := raw.(map[string]interface{})
 		if m["month"] == "2026-02" {
 			cost := m["order_costs"].(map[string]interface{})
+			if m["order_count"] != float64(1) || m["order_quantity"] != float64(100) {
+				t.Fatalf("order count and ordered quantity must ignore production and process joins: %+v", m)
+			}
 			if m["order_amount"] != "3000.00" || !sameDecimal(cost["material"].(string), "123.45") || !sameDecimal(cost["outsourcing"].(string), "80") {
 				t.Fatalf("part-date priority or entered cost grouping incorrect: %+v", m)
 			}

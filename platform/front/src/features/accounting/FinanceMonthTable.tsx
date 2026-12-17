@@ -23,7 +23,7 @@ export default function FinanceMonthTable({
             {(mode === "output"
               ? [
                   "月份",
-                  "每月订单金额",
+                  "接单产值",
                   "完工产值金额",
                   "合格件数",
                   "计价件数",
@@ -62,7 +62,17 @@ export default function FinanceMonthTable({
                 <>
                   <td className="p-3 font-semibold">
                     {financeAmount(item.order_amount)}
-                    {!!item.unpriced_items && <p className="text-xs text-amber-700">另有 {item.unpriced_items} 项未定价</p>}
+                    {item.order_count != null && (
+                      <p className="text-xs text-slate-600">
+                        {financeQuantity(item.order_count)} 笔 ·{" "}
+                        {financeQuantity(item.order_quantity ?? 0)} 件
+                      </p>
+                    )}
+                    {!!item.unpriced_items && (
+                      <p className="text-xs text-amber-700">
+                        另有 {item.unpriced_items} 项未定价
+                      </p>
+                    )}
                   </td>
                   <td className="p-3 font-semibold text-blue-700">
                     {financeAmount(item.output_value)}

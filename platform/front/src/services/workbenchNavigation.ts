@@ -8,6 +8,8 @@ export interface WorkbenchState {
     size: number;
     density: 'comfortable' | 'compact';
     chartMode?: boolean;
+    route?: "" | "full" | "workshop";
+    overview?: boolean;
 }
 
 export interface WorkbenchOrderTarget {
@@ -34,7 +36,7 @@ export const workbenchViewDescriptions: Record<WorkbenchView, string> = {
     dispatch: '供应商已接单，尚有未发出的工序数量。',
     quality: '回厂检验不合格，等待返工、让步接收或报废处理。',
     legacy_outsource: '工艺已标外协，未启用数量跟踪，且未找到有效下单或发出记录。请核实实物流转。',
-    needs_order: '已启用数量跟踪，外协工序未完成且尚无有效外协单或发出记录。',
+    needs_order: '全工序外协或已启用数量跟踪的外协任务，尚无有效外协单或发出记录。',
     settlement: '已回厂，尚未完成对账入账的发出记录。',
     settled: '有已完成对账入账记录的零件，可在办理零件的外协页查看各笔记录。'
 };

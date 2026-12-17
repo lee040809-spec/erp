@@ -18,18 +18,16 @@ export function financeCards(
   if (mode === "output")
     return [
       {
+        label: "全年接单产值",
+        value: financeAmount(summary.annual.order_amount),
+        hint: "按下单月份累计，仅含已定价金额",
+      },
+      {
         label: "全年合格件数",
         value: summary.months
           .reduce((n, m) => n + Number(m.qualified_quantity), 0)
           .toLocaleString("zh-CN"),
         hint: "包括订单内零件和备用件",
-      },
-      {
-        label: "按订单计价件数",
-        value: summary.months
-          .reduce((n, m) => n + Number(m.billable_quantity), 0)
-          .toLocaleString("zh-CN"),
-        hint: "只计算订单约定数量以内的合格件",
       },
       {
         label: "备用件数",
@@ -51,17 +49,17 @@ export function financeCards(
       hint: "订单内合格数量 × 当批确认单价",
     },
     {
-      label: "已计入的生产花费",
+      label: "全年生产花费",
       value: financeAmount(summary.annual.production_cost),
       hint: "已分配到完工记录的材料、外协等费用",
     },
     {
-      label: "其他经营花费",
+      label: "全年其他经营花费",
       value: financeAmount(summary.annual.period_expense),
       hint: "按发生月份记录的日常经营费用",
     },
     {
-      label: "预计结余",
+      label: "全年预计结余",
       value: financeAmount(summary.annual.operating_profit),
       hint: "完成金额减去以上两类花费；费用未录全时为暂估",
     },

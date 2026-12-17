@@ -28,7 +28,16 @@ export interface OrderProcess {
     actual_start_at?: string | null;
     actual_end_at?: string | null;
 }
+export interface OutsideTask {
+    supplier: string;
+    expected: string;
+    stage: string;
+    qty: number;
+    waiting: number;
+    accepted: number;
+}
 export interface OrderItem {
+    outside?: OutsideTask[];
     delivery_overdue?: boolean;
     delivery_review?: boolean;
  delivery_plan?: import("./types/productionFlow").DeliveryPlan[];
@@ -121,6 +130,9 @@ export interface Reconciliation {
     delivered_amount: number;
 }
 export interface MonthlyFinanceSummary {
+    order_count?: number;
+    order_quantity?: number;
+    unpriced_quantity?: number;
     unpriced_items?: number;
  pending_pricing_count?:number;
  pending_pricing_quantity?:string;

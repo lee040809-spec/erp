@@ -11,6 +11,7 @@ function load(file) {
     if (name === 'react') return react;
     if (name === 'react/jsx-runtime') return require(root + '/node_modules/react/jsx-runtime');
     if (name === 'lucide-react') return require(root + '/node_modules/lucide-react');
+    if (name.endsWith('businessDate')) return {businessToday:()=> '2026-12-16'};
     if (name.endsWith('reportMonth')) return load('features/accounting/reportMonth.ts');
     if (name.endsWith('scopedStorage')) return load('utils/scopedStorage.ts');
     if (name.endsWith('financePresentation')) return load('features/accounting/financePresentation.ts');

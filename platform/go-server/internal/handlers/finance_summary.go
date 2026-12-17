@@ -37,6 +37,9 @@ func (h *ProductionFinanceHandler) GetSummary(c *gin.Context) {
 	for _, o := range s.Orders {
 		m := get(o.Month)
 		m.OrderAmount = o.Amount
+		m.OrderCount = o.OrderCount
+		m.OrderQuantity = o.OrderQuantity
+		m.UnpricedQuantity = o.UnpricedQuantity
 		m.UnpricedItems = o.Unpriced
 		m.OrderCosts = enteredOrderCosts(o)
 	}

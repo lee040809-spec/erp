@@ -238,6 +238,7 @@ func (h *OrderHandler) Create(c *gin.Context) {
 }
 
 type UpdateOrderRequest struct {
+	WholeParts        []int64                  `json:"whole_part_ids"`
 	EditToken         string                   `json:"edit_token"`
 	Removed           []int64                  `json:"removed_item_ids"`
 	Unchanged         []int64                  `json:"unchanged_item_ids"`
@@ -272,7 +273,7 @@ func (h *OrderHandler) Update(c *gin.Context) {
 		orderMutationError(c, repository.ErrOrderConflict)
 		return
 	}
-	if len(req.Items)+len(req.Unchanged) == 0 {
+	if len(req.Items)+len(req.Unchanged)+len(req.WholeParts) == 0 {
 		orderMutationError(c, repository.ErrOrderDetail)
 		return
 	}
@@ -316,7 +317,7 @@ func (h *OrderHandler) Update(c *gin.Context) {
 		priceFlags[items[i].ID] = item.UnitPrice != nil && canPrice
 	}
 	defer lockWriter(corpID)()
-	if err := h.repo.Update(order, items, repository.OrderUpdateOptions{Verify: true, EditToken: req.EditToken, Removed: req.Removed, Unchanged: req.Unchanged, ActorID: middleware.GetUserID(c), ProcessPlansProvided: planFlags, TaxProvided: taxFlags, UnitPriceProvided: priceFlags, ProtectAmounts: !canPrice}); err != nil {
+	if err := h.repo.Update(order, items, repository.OrderUpdateOptions{Verify: true, EditToken: req.EditToken, Removed: req.Removed, Unchanged: req.Unchanged, WholeParts: req.WholeParts, ActorID: middleware.GetUserID(c), ProcessPlansProvided: planFlags, TaxProvided: taxFlags, UnitPriceProvided: priceFlags, ProtectAmounts: !canPrice}); err != nil {
 		orderMutationError(c, err)
 		return
 	}
@@ -341,7 +342,7 @@ func orderMutationError(c *gin.Context, err error) {
 		c.JSON(409, gin.H{"error": err.Error()})
 		return
 	}
-	for _, prefix := range []string{"已有分批", "零件已有", "零件下单日期", "投产数量", "零件总金额", "订单总金额", "零件数量或单价", "交货批次", "交货计划", "下料尺寸", "批次", "订单日期", "订单第", "订单单价", "零件交期", "工序计划", "送货节点", "送货日期", "工序名称", "新增工序", "同一工序", "已启用数量", "不能删除", "调整后的末道", "工序不属于", "无法变更", "工序已有"} {
+	for _, prefix := range []string{"全工序外协", "已有分批", "零件已有", "零件下单日期", "投产数量", "零件总金额", "订单总金额", "零件数量或单价", "交货批次", "交货计划", "下料尺寸", "批次", "订单日期", "订单第", "订单单价", "零件交期", "工序计划", "送货节点", "送货日期", "工序名称", "新增工序", "同一工序", "已启用数量", "不能删除", "调整后的末道", "工序不属于", "无法变更", "工序已有"} {
 		if strings.HasPrefix(err.Error(), prefix) {
 			c.JSON(400, gin.H{"error": err.Error()})
 			return

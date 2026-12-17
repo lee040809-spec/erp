@@ -7,7 +7,7 @@ export interface ProductionTask extends DashboardItem {
   delivery_review?: boolean;
   available_delivery?: number;
   next_due?: string;
-  outside?: {supplier:string; expected:string; stage:string; qty:number; waiting:number}[];
+  outside?: import('../types').OutsideTask[];
   customer_name: string;
   assignee: string;
   equipment: string;
