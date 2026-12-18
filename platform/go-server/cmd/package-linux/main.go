@@ -257,7 +257,8 @@ WantedBy=multi-user.target
 `, port),
 		"INSTALL.txt": `Linux-only package. The erp-server binary contains PRIVATE database/SMTP configuration. Do not upload this package or binary to Git.
 Extract into /opt/erp; create a non-login service account named erp, and give it read/execute access to the binary.
-Create the configured drawing directory and grant only the erp service user read/write access. Existing drawings must be copied separately; they are not in this archive.
+With DRAWING_STORAGE_DIR=@exe/drawings, create /opt/erp/drawings beside erp-server (owner erp, mode 0700). Keep the parent and binary read-only for the service.
+Before startup copy the complete previous drawing directory, preserving all subdirectories. Drawings are NOT in the archive. Check environment overrides and the startup log. Do not expose drawings under frontend or replace them during upgrades.
 Create /opt/erp/data/order-requests (owner erp, mode 0700) for local order submission receipts. Preserve this directory across upgrades and back it up with the matching database.
 Database schema/data are not initialized by this package. Back up and check migrations before starting against an existing database.
 Copy frontend into a directory readable by nginx; this example uses /opt/erp/frontend/platform. Keep the binary private to the service user.

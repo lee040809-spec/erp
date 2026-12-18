@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"machining-erp/internal/config"
 )
 
 const MaxFileSize int64 = 20 << 20
@@ -26,18 +28,27 @@ type StoredFile struct {
 
 var storageKey = regexp.MustCompile(`^[a-f0-9]{32}$`)
 
+// NewStorage takes the prepared absolute path, not a configuration value.
 func NewStorage(root string) *Storage {
-	if root == "" {
-		root = "data/drawings"
-	}
 	return &Storage{Root: root}
 }
 
 // PrepareDirectory resolves the configured root once and verifies that uploads
 // can be written. Never silently fall back to a different directory on failure.
 func PrepareDirectory(root string) (string, error) {
+	return prepareDirectory(root, os.Executable)
+}
+
+func prepareDirectory(root string, executable func() (string, error)) (string, error) {
 	if strings.TrimSpace(root) == "" {
 		return "", errors.New("图纸目录不能为空")
+	}
+	if root == config.ExecutableDrawings {
+		exe, err := executable()
+		if err != nil {
+			return "", fmt.Errorf("无法定位后端程序: %w", err)
+		}
+		root = filepath.Join(filepath.Dir(exe), "drawings")
 	}
 	abs, err := filepath.Abs(root)
 	if err != nil {

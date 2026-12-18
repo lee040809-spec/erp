@@ -56,6 +56,14 @@ func TestProductionValidation(t *testing.T) {
 	if err := ValidateProduction(values); err != nil {
 		t.Fatal(err)
 	}
+	values["DRAWING_STORAGE_DIR"] = ExecutableDrawings
+	if err := ValidateProduction(values); err != nil {
+		t.Fatal(err)
+	}
+	values["DRAWING_STORAGE_DIR"] = "@exe/../frontend"
+	if ValidateProduction(values) == nil {
+		t.Fatal("invalid executable-relative path accepted")
+	}
 	values["DRAWING_STORAGE_DIR"] = "F:/data"
 	if ValidateProduction(values) == nil {
 		t.Fatal("Windows path accepted for Linux release")

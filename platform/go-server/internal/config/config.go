@@ -5,6 +5,9 @@ import (
 	"strconv"
 )
 
+// ExecutableDrawings is resolved on the target host, never on the build host.
+const ExecutableDrawings = "@exe/drawings"
+
 type Config struct {
 	ServerPort          int
 	DrawingStorageDir   string
@@ -28,7 +31,7 @@ type Config struct {
 func Load() *Config {
 	return &Config{
 		ServerPort:          getEnvInt("PORT", 8080),
-		DrawingStorageDir:   getEnv("DRAWING_STORAGE_DIR", "data/drawings"),
+		DrawingStorageDir:   getEnv("DRAWING_STORAGE_DIR", ExecutableDrawings),
 		MySQLHost:           getEnv("MYSQL_HOST", "localhost"),
 		MySQLUser:           getEnv("MYSQL_USER", "root"),
 		MySQLPassword:       getEnv("MYSQL_PASSWORD", ""),

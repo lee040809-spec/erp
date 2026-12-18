@@ -80,8 +80,8 @@ func ValidateProduction(values map[string]string) error {
 	if len(values["JWT_SECRET"]) < 32 {
 		return errors.New("JWT_SECRET must contain at least 32 characters")
 	}
-	if !strings.HasPrefix(values["DRAWING_STORAGE_DIR"], "/") {
-		return errors.New("DRAWING_STORAGE_DIR must be an absolute Linux path")
+	if root := values["DRAWING_STORAGE_DIR"]; root != ExecutableDrawings && !strings.HasPrefix(root, "/") {
+		return errors.New("DRAWING_STORAGE_DIR must be @exe/drawings or an absolute Linux path")
 	}
 	for _, key := range []string{"PORT", "MYSQL_PORT"} {
 		if !validPort(values[key]) {

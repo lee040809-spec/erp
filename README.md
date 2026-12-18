@@ -39,6 +39,8 @@ go run ./cmd/server
 
 项目发布只生成 Linux amd64 包；不再提供 Windows 发布打包。旧 Windows 本地开发启动脚本保留兼容，但数据库参数从后端 .env 读取，不再从脚本硬编码或加密 XML 读取。
 
+Windows 和 Linux 均支持 `DRAWING_STORAGE_DIR=@exe/drawings`，图纸存放在后端程序旁的 drawings 文件夹。首次升级和换服务器需另行复制旧图纸，详见[部署指南](deploy.md)。
+
 在 platform/go-server/.env.production 中填写数据库、DRAWING_STORAGE_DIR、SMTP_*、FROM_EMAIL 及独立 JWT_SECRET，设置 GO_ENV=production。邮件未配置时 SMTP_HOST 留空。配置文件不进入 Git。先验证并构建前端，再在 Go 后端目录执行：
 
 ```sh

@@ -1,30 +1,33 @@
 # 部署指南
 
-## 图纸文件目录配置（2026-11-01）
+## 图纸随程序目录迁移（Windows 和 Linux）
 
-上传的图纸原文件保存在 Go 后端所在服务器的磁盘中；数据库保存文件标识、名称、版本及零件关联。预览、打印和下载仍通过带权限校验的 API 读取，不要将图纸目录配置为 Nginx 公开静态目录。
+在本机 .env 和打包用的 .env.production 中统一设置以下一行。
 
-Linux 生产环境如需覆盖打包时的图纸目录，在服务工作目录的 `/opt/erp/.env.production` 中设置以下变量。
+~~~dotenv
+DRAWING_STORAGE_DIR=@exe/drawings
+~~~
 
-```dotenv
-DRAWING_STORAGE_DIR=/var/lib/machining-erp/drawings
-```
+新版后端根据自身可执行文件的位置解析该配置，与启动命令所在目录无关。文件保存在磁盘上，不嵌入二进制或发布压缩包。数据库仅保存新图纸的标识及相关资料。
 
-该目录应独立于程序发布目录，升级时保留。由实际运行 ERP 的 Linux 用户创建并赋予读写权限；例如运行用户为 `erp` 时，由管理员执行：
+| 系统 | 后端程序示例 | 对应图纸根目录 |
+| --- | --- | --- |
+| Windows | F:/code/machining-erp-main/platform/go-server/bin/erp-server-memory.exe | F:/code/machining-erp-main/platform/go-server/bin/drawings/ |
+| Linux | /opt/erp/erp-server | /opt/erp/drawings/ |
 
-```bash
-sudo install -d -m 700 -o erp -g erp /var/lib/machining-erp/drawings
-```
+### 第一次升级和更换服务器
 
-如实际运行用户不同，请替换 `erp`。本地 Windows 配置文件为 `platform/go-server/.env`，当前路径为 `F:/code/machining-erp-main/platform/go-server/data/drawings`，兼容已有文件；可改成其他专用数据目录，路径有空格时用双引号包裹，建议使用正斜杠。
+1. 在旧服务器的后端启动日志中找到 **Drawing storage directory**，记录实际目录。旧版 Linux 配置可能是 /var/lib/machining-erp/drawings，旧版 Windows 可能是 platform/go-server/data/drawings。以日志为准。先暂停上传和业务写入，备份数据库、图纸和工作目录中的 data/order-requests。
+2. 将适合目标系统的新程序放到目标目录。将旧图纸根目录的**内容**复制到程序旁的 drawings/，保留两位子目录及原文件名。不要套成 drawings/drawings，不要补 PDF 扩展名。同名文件应核对 SHA-256，有差异先停下核实。不同主机即使共用数据库也不会自动共享文件。
+3. 校验文件数和逐文件 SHA-256。仅让 ERP 运行账号读写 drawings/。Linux 默认示例可先用 sudo install -d -m 700 -o erp -g erp /opt/erp/drawings 创建目录，再以 erp 身份复制文件。程序本身和上级目录无需授予服务写权限。Windows 服务账号需要对 drawings 文件夹有修改权限。图纸仅通过有权限校验的 API 访问，禁止放在公开静态目录下。
+4. 核对服务路径、数据库连接、图纸配置和订单提交记录目录。进程环境变量优先，其次是工作目录中生产用的 .env.production 或开发用的 .env，最后使用打包默认值。旧绝对路径仍可用，但会覆盖新默认值。需要随程序迁移时请改为 @exe/drawings。旧版本程序不识别此标记。跨系统要更换对应平台的二进制，图纸目录可直接复制。
+5. 启动后核实日志中的实际图纸目录，抽查旧图纸预览和下载，再试传、重启和预览新图。验证完成前保留原文件。回退前先将新增文件同步回原目录，恢复原程序及绝对路径配置。
 
-配置读取规则：环境变量优先；开发读取 `.env`，生产只读取 `.env.production`。Linux 生产包已嵌入默认配置，外部 `.env.production` 可覆盖其中的键；生产不会回退读取开发 `.env`。未配置时兼容原目录 `data/drawings`；相对路径以 Go 服务的工作目录为基准，正式服务器推荐绝对路径。修改配置后需重启后端，日志会打印最终绝对目录；路径不可用或不可写时明确报错，不会自动换到其他目录。
+### 后续维护
 
-**已有图纸换目录：** 先停止上传并停止后端，备份数据库及原图纸目录，将原目录完整复制到新目录，保留两位前缀子目录及文件标识，核对文件数量、大小和哈希、设置运行用户权限，再修改配置、启动服务并抽查旧图预览及新上传。旧目录在验证完成前保留。仅修改配置不会自动搬迁文件，也不需要修改数据库表结构或 storage_key。恢复旧目录配置即可回退（若切换后已有新上传，需先将新增文件同步回旧目录）。
+升级仅替换程序和前端，切勿清空整个程序目录或使用会删除 drawings 的同步选项。定期将图纸与数据库一起备份到另一台机器。服务会检查图纸目录可写性，无法写入时启动报错。新空目录可写不代表旧图纸已经迁移。
 
-本地与云端是不同文件系统，即使连接同一数据库也不会自动共享图纸。需在维护窗口统一复制文件并保持备份，或让各后端使用同一可靠共享存储；不要让两个不同文件目录上的后端同时创建关联图纸记录。本次修改不自动同步或移动云端文件。
-
-备份时应同时备份数据库与该目录。历史内嵌图纸迁移工具支持环境变量 `DRAWING_STORAGE_DIR`，也可显式传 `-storage /var/lib/machining-erp/drawings`；服务、备份和迁移命令均通过同一个配置模块读取开发或生产配置；维护工具仍需明确参数授权，不会随服务启动自动执行迁移。
+使用 go run 开发时请显式指定持久化绝对路径，因为临时编译的程序会被清理。使用历史图纸迁移工具时，若采用 @exe/drawings，必须传入后端日志中的实际绝对路径，例如 -storage /opt/erp/drawings，避免误写到维护工具自己的目录。
 
 ## Linux x86-64 发布包
 

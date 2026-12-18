@@ -76,9 +76,18 @@ func run() error {
 	if *output == "" {
 		return errors.New("backup directory required")
 	}
+	// The maintenance tool can run from a different directory (including go run).
+	if *root == config.ExecutableDrawings {
+		return errors.New("use -storage with the absolute drawing directory from the ERP server startup log")
+	}
 	if os.Getenv("MYSQL_DATABASE") != "platform_test" && os.Getenv("ALLOW_DRAWING_MIGRATION") != "1" {
 		return errors.New("set ALLOW_DRAWING_MIGRATION=1 to migrate another database")
 	}
+	resolved, err := drawings.PrepareDirectory(*root)
+	if err != nil {
+		return err
+	}
+	*root = resolved
 	db, e := database.Connect(&database.Config{Host: os.Getenv("MYSQL_HOST"), User: os.Getenv("MYSQL_USER"), Password: os.Getenv("MYSQL_PASSWORD"), Database: os.Getenv("MYSQL_DATABASE"), Port: config.Load().MySQLPort})
 	if e != nil {
 		return errors.New("database connection failed")
